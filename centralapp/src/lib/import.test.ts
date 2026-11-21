@@ -100,3 +100,12 @@ describe('cleanTag', () => {
 		expect(cleanTag('E200 3412')).toBe('E200 3412');
 	});
 });
+
+describe('normGender words', () => {
+	it('accepts plurals and common local words', async () => {
+		const { normGender } = await import('./import');
+		expect(['Female', 'Ladies', 'lady', "Women's", 'W', 'F'].map(normGender)).toEqual(['F', 'F', 'F', 'F', 'F', 'F']);
+		expect(['Male', 'Males', "Men's", 'M', 'gents'].map(normGender)).toEqual(['M', 'M', 'M', 'M', 'M']);
+		expect(['', 'x', 'mixed'].map(normGender)).toEqual(['', '', '']);
+	});
+});

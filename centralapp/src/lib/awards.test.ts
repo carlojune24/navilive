@@ -47,24 +47,34 @@ describe('standard awards (nothing configured = today)', () => {
 	it('no gender data: age groups are plain brackets; a runner without age gets no age award', () => {
 		expect(buildAwards([mk('1', 100, '', 25), mk('2', 110, '', null)], opts()).map((x) => x.name)).toEqual(['Overall', '18-29']);
 	});
-	it('exclusive: the overall podium is skipped in age groups', () => {
-		const a = buildAwards(field, opts({}, { ...def, exclusive: true }));
+	it('exclusive: Overall, Men and Women winners are skipped in age groups', () => {
+		const a = buildAwards(field, opts({}, { ...def, places: 1, exclusive: true }));
+		expect([bibs(a, 'overall'), bibs(a, 'M'), bibs(a, 'F')]).toEqual([['1'], ['3'], ['2']]);
 		expect(bibs(a, 'M:18-29')).toBeUndefined();
+		expect(bibs(a, 'M:30-39')).toEqual(['5']);
 		expect(bibs(a, 'F:30-39')).toEqual(['4']);
 		expect(bibs(a, 'F:18-29')).toEqual(['6']);
 	});
-	it('exclusive: overall winners are skipped in Men, Women, youngest and custom awards too', () => {
+	it('exclusive: overall winners are skipped in Men/Women; all of those winners are skipped in youngest and custom', () => {
 		const ex = { ...def, exclusive: true };
 		const a = buildAwards(field, opts({ customs: [{ id: 'c', name: 'Club', gender: '', ageMin: null, ageMax: null, field: '', value: '', places: 2, categoryIds: [] }] }, ex));
 		expect(bibs(a, 'overall')).toEqual(['1', '2', '3']);
 		expect(bibs(a, 'M')).toEqual(['5']);
 		expect(bibs(a, 'F')).toEqual(['4', '6']);
-		expect(bibs(a, 'custom:c')).toEqual(['4', '5']);
-		expect(bibs(buildAwards(field, opts(withCat({ youngest: true }), ex)), 'youngest')).toEqual(['6']); // 1 and 2 are 25 but won overall
+		expect(bibs(a, 'custom:c')).toBeUndefined(); // every finisher already won Overall, Men or Women
+		expect(bibs(buildAwards(field, opts(withCat({ youngest: true, places: 1 }), ex)), 'youngest')).toEqual(['6']); // 1, 2 (25) won Overall/Women
 	});
-	it('exclusive does nothing when the category has no Overall award', () => {
-		const a = buildAwards(field, opts(withCat({ overall: false }), { ...def, exclusive: true }));
-		expect(bibs(a, 'M')).toEqual(['1', '3', '5']);
+	it('exclusive with no Overall: Men/Women overall winners are skipped in age groups', () => {
+		const a = buildAwards(field, opts(withCat({ overall: false, places: 1 }), { ...def, exclusive: true }));
+		expect(a.map((x) => x.key)).toEqual(['M', 'F', 'F:18-29', 'M:30-39', 'F:30-39']); // 1 won Men, nobody left in Men 18-29
+		expect(bibs(a, 'M')).toEqual(['1']);
+		expect(bibs(a, 'F')).toEqual(['2']);
+		expect(bibs(a, 'F:18-29')).toEqual(['6']); // 2 won Women
+		expect(bibs(a, 'M:30-39')).toEqual(['3']);
+	});
+	it('no Overall: a single-gender category still gets its Women award', () => {
+		const women = [mk('1', 100, 'F', 25), mk('2', 110, 'F', 26)];
+		expect(buildAwards(women, opts(withCat({ overall: false }))).map((x) => x.name)).toEqual(['Women', 'Women 18-29']);
 	});
 	it('fewer finishers than places gives fewer winners; none gives no awards', () => {
 		expect(bibs(buildAwards([mk('1', 100, 'M', 25)], opts()), 'overall')).toEqual(['1']);
@@ -154,6 +164,7 @@ describe('mixed teams', () => {
 		expect(teamGender({ gender: '', members: [m('M'), m('F')] })).toBe('X');
 		expect(teamGender({ gender: 'M', members: [m('M'), m('F')] })).toBe('X');
 		expect(teamGender({ gender: '', members: [m('F'), m('F')] })).toBe('F');
+		expect(teamGender({ gender: 'M', members: [m('F'), m('F')] })).toBe('F'); // members win over a wrong team row
 		expect(teamGender({ gender: 'M', members: [m(''), m('')] })).toBe('M');
 		expect(teamGender({ gender: 'F' })).toBe('F');
 	});

@@ -70,7 +70,8 @@ const DEFAULT_OPTIONS = (catId: number) => resolveOptions({ places: 3, brackets:
 export function teamGender(p: Pick<P, 'gender' | 'members'>): string {
 	const g = new Set((p.members ?? []).map((m) => m.gender).filter((x) => x === 'M' || x === 'F'));
 	if (g.size === 2) return 'X';
-	return p.gender || (g.size === 1 ? [...g][0]! : '');
+	// members' genders win over the team row's (a team row can carry a stale or wrong gender)
+	return g.size === 1 ? [...g][0]! : p.gender || '';
 }
 export const genderLabel = (g: string) => (g === 'X' ? 'Mixed' : g);
 /** A runner's age for the age groups. A team (duo, relay) uses the average of its members' ages, in whole years
@@ -93,8 +94,8 @@ export const categoryLabel = (category: string, division?: string) => (division 
 export function buildAwards(rows: Row[], o: CategoryOptions): Award[] {
 	const win = (r: Row, place: number, detail?: string): Winner => ({ place, bib: r.bib, name: r.name, time: r.time!, photo: r.photo, ...(detail ? { detail } : {}) });
 	const top = (list: Row[], n = o.places): Winner[] => list.slice(0, n).map((r, i) => win(r, i + 1));
-	// "exclusive": an overall winner keeps that prize only; every other award goes to the next runner or team.
-	// Only when the category has an Overall award (no Overall prize = nobody to skip).
+	// "exclusive": an Overall, Men, Women or Mixed winner keeps that prize only; age-group, youngest/oldest and custom
+	// awards go to the next runner or team. Men/Women/Mixed themselves skip only the Overall podium.
 	const podium = new Set(o.overall ? rows.slice(0, o.places).map((r) => r.bib) : []);
 	const free = (list: Row[]) => (o.exclusive ? list.filter((r) => !podium.has(r.bib)) : list);
 	const out: Award[] = [];
@@ -103,9 +104,10 @@ export function buildAwards(rows: Row[], o: CategoryOptions): Award[] {
 	for (const [g, label, on] of [['M', 'Men', o.men], ['F', 'Women', o.women], ['X', 'Mixed', o.mixed]] as const) {
 		if (!on) continue;
 		const list = rows.filter((r) => r.gender === g);
-		// a single-gender category would just repeat Overall, unless the organizer wants it shown anyway
-		if (list.length && (o.showSingleGender || list.length < rows.length) && free(list).length) out.push({ key: g, name: label, winners: top(free(list)) });
+		// a single-gender category would just repeat Overall, unless the organizer wants it shown anyway or there is no Overall
+		if (list.length && (o.showSingleGender || !o.overall || list.length < rows.length) && free(list).length) out.push({ key: g, name: label, winners: top(free(list)) });
 	}
+	for (const a of out) for (const w of a.winners) podium.add(w.bib);
 
 	const anyGender = rows.some((r) => r.gender);
 	for (const gr of o.groups) {

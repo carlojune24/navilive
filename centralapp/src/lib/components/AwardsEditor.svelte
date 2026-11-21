@@ -131,7 +131,7 @@
 			</div>
 			<label class="flex items-start gap-3 text-lg">
 				<input type="checkbox" name="exclusive" bind:checked={exclusive} class="{check} mt-1" />
-				<span><b>Overall winners can't win any other prize.</b> Men, Women, Mixed, age-group, youngest/oldest and custom prizes go to the next runner or team. Off means every award is ranked on its own.</span>
+				<span><b>Overall, Men and Women winners can't win any other prize.</b> Overall winners are skipped in Men, Women and Mixed; Overall, Men, Women and Mixed winners are skipped in age-group, youngest/oldest and custom prizes, which go to the next runner or team. For "Men overall + Women overall" only, untick Overall on the category. Off means every award is ranked on its own.</span>
 			</label>
 			<label class="flex items-start gap-3 text-lg">
 				<input type="checkbox" bind:checked={showSingle} class="{check} mt-1" />
