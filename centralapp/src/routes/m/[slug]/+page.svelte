@@ -16,7 +16,8 @@
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { toast } from 'svelte-sonner';
 
-	type Station = { id: number; name: string; kind: string; ord: number };
+	type Station = { id: number; name: string; label?: string; kind: string; ord: number };
+	const shown = (s: Station) => (s.label ? `${s.name} (${s.label})` : s.name);
 	type Category = { id: number; name: string; gun_ms: number | null };
 	type Course = { category_id: number; station_id: number };
 	// at = first IN, out_at = first OUT at that station; either can be null
@@ -253,7 +254,7 @@
 			const members = bd.participants.filter((p) => p.batch_id === b.id);
 			if (!members.length || !members.every(isDone)) continue;
 			const last = Math.max(...members.map((p) => outs.get(p.bib)?.get(st) ?? seen.get(p.bib)?.get(st) ?? 0));
-			toast.success(`✓ ${catName(b)} Batch ${b.name} done — all ${members.length} through ${station?.name ?? ''}, last ${clock(last)}`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
+			toast.success(`✓ ${catName(b)} Batch ${b.name} done — all ${members.length} through ${station ? shown(station) : ''}, last ${clock(last)}`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
 			passed.push(id);
 		}
 		if (passed.length) announced = announced.filter((id) => !passed.includes(id));
@@ -883,7 +884,7 @@
 			<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
 				{#each board.stations.filter((s) => s.kind !== 'start') as s (s.id)}
 					<button type="button" onclick={() => pickStation(s.id)} class="{cardCls} bg-card">
-						<span class="font-display text-2xl font-black uppercase">{s.name}</span>
+						<span class="font-display text-2xl font-black uppercase">{shown(s)}</span>
 						<span class="uppercase text-muted-foreground">{s.kind}</span>
 					</button>
 				{/each}
@@ -896,7 +897,7 @@
 			     where you are, whether the phone is connected, the menu, search and filter -->
 			<div class="sticky top-0 z-10 -mt-3 {bleedX} space-y-2 border-b-2 border-border bg-background pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 {padX} short:static">
 				<div class="flex items-center gap-2">
-					<span class="min-w-0 truncate font-display text-2xl leading-none font-black uppercase sm:text-3xl">{station.name}</span>
+					<span class="min-w-0 truncate font-display text-2xl leading-none font-black uppercase sm:text-3xl">{shown(station)}</span>
 					<span class="shrink-0 font-display text-base font-black sm:text-xl" title="Philippine time">{clock(now)}</span>
 					<span class="ml-auto min-w-0 truncate border-2 border-border px-1.5 py-1 text-xs font-bold uppercase sm:px-2 sm:text-sm {status.cls}" role="status">&#9679; {status.text}</span>
 					<button type="button" class="size-10 shrink-0 border-2 border-border bg-card text-2xl font-black touch-manipulation sm:size-11" aria-label="Menu" onclick={() => (menuOpen = true)}>&#9776;</button>
@@ -932,7 +933,6 @@
 					<button type="button" aria-label="Hide tip" class="h-9 px-2 text-xl font-black" onclick={hideTip}>&#10005;</button>
 				</div>
 			{/if}
-
 
 			<!-- what this list is for, in one line -->
 			<p class="border-l-4 border-border pl-2.5 text-sm font-black uppercase sm:border-l-8 sm:pl-3 sm:text-lg">{searching ? `Search · ${rows.length} found` : tab.hint}</p>
@@ -987,7 +987,7 @@
 	<Dialog.Content>
 		<Dialog.Header>
 			<Dialog.Title class="font-display text-3xl font-black uppercase">Menu</Dialog.Title>
-			<Dialog.Description>{name}{station ? ` · ${station.name}` : ''}</Dialog.Description>
+			<Dialog.Description>{name}{station ? ` · ${shown(station)}` : ''}</Dialog.Description>
 		</Dialog.Header>
 		<p class="font-bold uppercase">Tap once = <span class="border-2 border-border bg-start px-1 text-background">In</span> &middot; Tap again = <span class="border-2 border-border bg-primary px-1 text-primary-foreground">Out</span></p>
 		<div class="grid gap-2">

@@ -48,7 +48,7 @@ export const load = async ({ params, url }) => {
 		q('select id, name from categories where event_id=$1 and archived_at is not null order by sort, name', [e.id]),
 		q('select b.id, b.category_id, b.name, b.gun_ms, b.release, count(p.id)::int as n from batches b join categories c on c.id=b.category_id left join participants p on p.batch_id=b.id where c.event_id=$1 group by b.id order by b.category_id, (case when b.name ~ \'^[0-9]+$\' then b.name::int end), b.name', [e.id]),
 		q('select p.id, p.bib, p.name, p.tag, p.gender, p.age, p.category_id, p.batch_id, p.penalty_ms::float8 as penalty_ms, p.penalty_note, p.wait_ms::float8 as wait_ms, p.wait_note, p.release, c.name as category, (select (extract(epoch from ph.updated_at)*1000)::bigint from participant_photos ph where ph.participant_id=p.id) as photo, (select coalesce(json_agg(json_build_object(\'id\', m.id, \'name\', m.name, \'gender\', m.gender, \'age\', m.age, \'tag\', m.tag) order by m.leg, m.id), \'[]\') from team_members m where m.participant_id=p.id) as members from participants p left join categories c on c.id=p.category_id where p.event_id=$1 order by p.bib', [e.id]),
-		q('select id, name, kind, ord, services from stations where event_id=$1 order by ord, id', [e.id]),
+		q('select id, name, label, kind, ord, services from stations where event_id=$1 order by ord, id', [e.id]),
 		q(
 			`select r.id, r.read_at_ms, r.tag, r.device_id, r.source, r.voided, r.is_out, r.is_wait, s.name as station,
 			        coalesce(r.bib, p.bib) as bib, p.name
@@ -574,9 +574,28 @@ export const actions = {
 		// station uploads match names ignoring case, so "CP1" and "cp1" would be one station to them
 		const [same] = await q<{ name: string }>('select name from stations where event_id=$1 and lower(name)=lower($2)', [e.id, name]);
 		if (same) return { warning: `A station named "${same.name}" already exists. Nothing added.` };
-		await q('insert into stations(event_id, name, kind, ord) values($1,$2,$3,(select coalesce(max(ord)+1,0) from stations where event_id=$1)) on conflict do nothing', [e.id, name, kind]);
+		const label = String(f.get('label') ?? '').trim().slice(0, 60);
+		await q('insert into stations(event_id, name, kind, ord, label) values($1,$2,$3,(select coalesce(max(ord)+1,0) from stations where event_id=$1),$4) on conflict do nothing', [e.id, name, kind, label]);
 		// reads that arrived earlier under this name (station was missing or misspelled) now count
 		await q('update reads r set station_id=s.id from stations s where s.event_id=$1 and s.name=$2 and r.event_id=$1 and r.station_id is null and lower(r.station_name_sent)=lower(s.name)', [e.id, name]);
+	},
+	// rename, change kind, or set the label the boards show beside the name ("Finish (Wall ball)")
+	editStation: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const f = await request.formData();
+		const sid = Number(f.get('id'));
+		const name = String(f.get('name') ?? '').trim();
+		const kind = String(f.get('kind'));
+		const label = String(f.get('label') ?? '').trim().slice(0, 60);
+		if (!name || !['start', 'checkpoint', 'finish'].includes(kind)) return fail(400, { error: 'Station needs a name and a kind' });
+		const [same] = await q<{ name: string }>('select name from stations where event_id=$1 and lower(name)=lower($2) and id<>$3', [e.id, name, sid]);
+		if (same) return fail(400, { error: `A station named "${same.name}" already exists.` });
+		const done = await q('update stations set name=$3, kind=$4, label=$5 where id=$1 and event_id=$2 returning id', [sid, e.id, name, kind, label]);
+		if (!done.length) return fail(400, { error: 'Unknown station.' });
+		// reads that arrived earlier under the new name now count
+		await q('update reads set station_id=$2 where event_id=$1 and station_id is null and lower(station_name_sent)=lower($3)', [e.id, sid, name]);
+		await q("select pg_notify('reads', $1)", [String(e.id)]);
+		return { stationSaved: name };
 	},
 	// checkpoints can be put in order; start is always first and finish last
 	moveStation: async ({ request, params }) => {
