@@ -4,17 +4,22 @@ export const DEFAULT_BRACKETS = '18-29,30-39,40-49,50-59,60+';
 
 export type Bracket = { label: string; min: number; max: number };
 
-/** "18-29, 30-39, 60+" -> brackets. Returns null if any piece is not N-M or N+. */
+/** "19 below, 20-29, 30-39, 60+" -> brackets. "and below": -19, 19-, 19 below, 19 & below, 19 and below.
+ *  "and above": 60+, 60 above, 60 & above, 60 and above. Returns null if any piece is none of these. */
 export function parseBrackets(text: string): Bracket[] | null {
 	const out: Bracket[] = [];
 	for (const raw of text.split(/[,;\n]+/)) {
-		const t = raw.trim();
+		const t = raw.trim().toLowerCase();
 		if (!t) continue;
 		const range = /^(\d{1,3})\s*-\s*(\d{1,3})$/.exec(t);
-		const open = /^(\d{1,3})\s*\+$/.exec(t);
-		if (range && Number(range[1]) <= Number(range[2])) out.push({ label: `${range[1]}-${range[2]}`, min: Number(range[1]), max: Number(range[2]) });
-		else if (open) out.push({ label: `${open[1]}+`, min: Number(open[1]), max: 200 });
-		else return null;
+		const above = /^(\d{1,3})\s*(?:\+|(?:&|and)?\s*(?:above|over|up))$/.exec(t);
+		const below = /^(?:-\s*(\d{1,3})|(\d{1,3})\s*(?:-|(?:&|and)?\s*(?:below|under)))$/.exec(t);
+		if (range && Number(range[1]) <= Number(range[2])) out.push({ label: labelOf(Number(range[1]), Number(range[2])), min: Number(range[1]), max: Number(range[2]) });
+		else if (above) out.push({ label: labelOf(Number(above[1]), null), min: Number(above[1]), max: 200 });
+		else if (below) {
+			const max = Number(below[1] ?? below[2]);
+			out.push({ label: labelOf(0, max), min: 0, max });
+		} else return null;
 	}
 	return out;
 }
@@ -73,7 +78,11 @@ export type CategoryOptions = {
 	customs: CustomAward[];
 };
 
-const labelOf = (min: number, max: number | null) => (max === null ? `${min}+` : `${min}-${max}`);
+// what the boards and printouts call an age group: "19 & below", "20-29", "60 & above"
+function labelOf(min: number, max: number | null) {
+	if (max === null || max >= 200) return min <= 0 ? 'All ages' : `${min} & above`;
+	return min <= 0 ? `${max} & below` : `${min}-${max}`;
+}
 
 /** Everything the board needs for one category. Nothing configured = today's behaviour (all standard awards on). */
 export function resolveOptions(def: EventAwardDefaults, cfg: AwardConfig, catId: number): CategoryOptions {
@@ -82,7 +91,7 @@ export function resolveOptions(def: EventAwardDefaults, cfg: AwardConfig, catId:
 	const brackets = c.ageGroups === false ? [] : (c.brackets ?? defaults);
 	return {
 		places: c.places ?? def.places,
-		overall: c.overall ?? true,
+		overall: false, // no Overall podium: only Men/Women/Mixed Overall
 		men: c.men ?? true,
 		women: c.women ?? true,
 		mixed: c.mixed ?? true,

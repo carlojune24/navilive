@@ -126,16 +126,13 @@
 				</div>
 				<div class="min-w-64 flex-1">
 					<Label class={lbl} for="ab">Default age brackets</Label>
-					<Input id="ab" name="brackets" bind:value={defaultBrackets} class="h-11 border-2" placeholder="18-29, 30-39, 40-49, 60+" />
+					<Input id="ab" name="brackets" bind:value={defaultBrackets} class="h-11 border-2" placeholder="19 below, 20-29, 30-39, 40-49, 60+" aria-describedby="ab-help" />
+					<p id="ab-help" class="mt-1 text-sm text-muted-foreground">Comma separated, youngest first. <b>19 below</b> or <b>-19</b> = 19 &amp; below, <b>20-29</b> = 20 to 29, <b>60+</b> = 60 &amp; above. Example: 19 below, 20-29, 30-39, 40-49, 50-59, 60+</p>
 				</div>
 			</div>
 			<label class="flex items-start gap-3 text-lg">
 				<input type="checkbox" name="exclusive" bind:checked={exclusive} class="{check} mt-1" />
-				<span><b>Overall winners can't win any other prize.</b> Men, Women, Mixed, age-group, youngest/oldest and custom prizes go to the next runner or team. Off means every award is ranked on its own.</span>
-			</label>
-			<label class="flex items-start gap-3 text-lg">
-				<input type="checkbox" bind:checked={showSingle} class="{check} mt-1" />
-				<span><b>Show Men and Women awards even in a category with only one gender.</b> Normally they are hidden because they would repeat Overall.</span>
+				<span><b>Men Overall, Women Overall and Mixed Overall winners can't win any other prize.</b> Ticked: age-group, youngest/oldest and custom prizes go to the next runner or team. Unticked: they can also win their age group.</span>
 			</label>
 		</section>
 
@@ -151,10 +148,9 @@
 							<Input id="pl{cat.id}" type="number" min="1" max="10" bind:value={e.places} placeholder="Default ({places})" class="h-11 border-2" />
 						</div>
 						<div class="flex flex-wrap gap-x-6 gap-y-2 text-lg">
-							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.overall} class={check} />Overall</label>
-							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.men} class={check} />Men</label>
-							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.women} class={check} />Women</label>
-							<label class="flex items-center gap-2" title="Teams (duo, relay) with both men and women"><input type="checkbox" bind:checked={e.mixed} class={check} />Mixed</label>
+							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.men} class={check} />Men Overall</label>
+							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.women} class={check} />Women Overall</label>
+							<label class="flex items-center gap-2" title="Teams (duo, relay) with both men and women"><input type="checkbox" bind:checked={e.mixed} class={check} />Mixed Overall</label>
 							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.youngest} class={check} />Youngest finisher</label>
 							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.oldest} class={check} />Oldest finisher</label>
 						</div>

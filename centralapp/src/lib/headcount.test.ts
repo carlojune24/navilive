@@ -32,7 +32,7 @@ describe('headcount', () => {
 	it('uses the category brackets, none when age groups are off, and a block for entries with no category', () => {
 		const cfg: AwardConfig = { ...DEFAULT_CONFIG, categories: { '1': { brackets: [{ min: 0, max: null, men: true, women: true }] }, '2': { ageGroups: false } } };
 		const h = headcount([solo('M', 70), solo('F', 10, 2), solo('M', 30, null as unknown as number)], cats, def, cfg);
-		expect(h.categories[0].groups.map((g) => g.label)).toEqual(['0+']);
+		expect(h.categories[0].groups.map((g) => g.label)).toEqual(['All ages']);
 		expect(get(h, 'SOLO', 'M').groups).toEqual([1]);
 		expect(h.categories[1].groups).toEqual([]);
 		expect(h.categories.at(-1)).toMatchObject({ name: 'No category', entries: 1 });

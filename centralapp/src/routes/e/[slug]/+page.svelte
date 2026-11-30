@@ -2,6 +2,8 @@
 	import { onMount, untrack } from 'svelte';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import Trophy from '@lucide/svelte/icons/trophy';
+	import X from '@lucide/svelte/icons/x';
+	import Maximize from '@lucide/svelte/icons/maximize-2';
 	import RouteMap from '$lib/components/RouteMap.svelte';
 	import ProgressTable from '$lib/components/ProgressTable.svelte';
 	import { flip } from 'svelte/animate';
@@ -59,7 +61,32 @@
 		document.documentElement.style.fontSize = `${16 * zoom}px`;
 		return () => (document.documentElement.style.fontSize = '');
 	});
+	// Awards view: one award shown full screen as a podium (2 · 1 · 3). Kept by key so it follows live updates.
+	let podiumKey = $state<string | null>(null);
+	const podium = $derived(podiumKey ? (cat?.awards.find((a) => a.key === podiumKey) ?? null) : null);
+	let podiumEl = $state<HTMLElement | null>(null);
+	function openPodium(key: string) {
+		podiumKey = key;
+		// the browser's own full screen too, when allowed (a click is a user gesture); the overlay alone still fills the window
+		queueMicrotask(() => podiumEl?.requestFullscreen?.().catch(() => {}));
+	}
+	function closePodium() {
+		podiumKey = null;
+		if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+	}
+	onMount(() => {
+		// Esc leaves the browser's full screen first; take the podium down with it
+		const left = () => !document.fullscreenElement && podiumKey && (podiumKey = null);
+		document.addEventListener('fullscreenchange', left);
+		return () => document.removeEventListener('fullscreenchange', left);
+	});
+	$effect(() => {
+		// another category, another view, or the award went away (e.g. awards hidden again): close
+		if (podiumKey && (view !== 'awards' || !podium)) closePodium();
+	});
+	const placeWord = (n: number) => (n === 1 ? 'Champion' : n === 2 ? 'Second' : n === 3 ? 'Third' : `${n}th`);
 	function zoomKeys(e: KeyboardEvent) {
+		if (podiumKey && e.key === 'Escape') return closePodium();
 		if (!data.kiosk || e.ctrlKey || e.metaKey || e.altKey || (e.target as HTMLElement)?.closest('input, select, textarea')) return;
 		if (e.key === '+' || e.key === '=') zoomBy(0.1);
 		else if (e.key === '-') zoomBy(-0.1);
@@ -309,6 +336,47 @@
 
 <!-- with sponsors, a laptop or TV screen is locked to the screen height: only the board scrolls, so the sponsor strip always shows -->
 <div class="chakra theme-{data.theme} flex min-h-screen flex-col p-4 md:p-6 {data.sponsors.length ? 'md:h-screen md:overflow-hidden' : ''}">
+	{#if podium && cat}
+		<!-- full-screen podium for one award: 2nd · 1st · 3rd, any places beyond 3 listed underneath -->
+		<div bind:this={podiumEl} class="fixed inset-0 z-50 flex flex-col overflow-auto bg-background text-foreground" style="background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 45%, transparent), transparent 65%), radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 60%)" role="dialog" aria-modal="true" aria-label="{cat.name} {podium.name} champions">
+			<button type="button" onclick={closePodium} class="absolute top-4 right-4 z-10 border-2 border-border bg-card p-2 hover:bg-accent md:top-6 md:right-6" aria-label="Close and go back to the awards" title="Close (Esc)"><X class="size-8 md:size-10" strokeWidth={3} /></button>
+			<div class="m-auto w-full max-w-[110rem] px-4 py-10 md:px-10">
+				<div class="text-center">
+					<p class="text-xl font-bold tracking-[0.3em] uppercase opacity-80 md:text-2xl">{res.event}</p>
+					<h2 class="mt-2 font-display text-6xl leading-[0.85] font-black tracking-[0.15em] uppercase md:text-9xl">Champions</h2>
+					<p class="mt-3 text-2xl font-bold tracking-[0.25em] uppercase md:text-4xl">{cat.name} · {podium.name}</p>
+				</div>
+				<div class="mt-10 grid items-end gap-4 md:mt-16 md:grid-cols-3 md:gap-6">
+					{#each [2, 1, 3] as place (place)}
+						{@const w = podium.winners.find((x) => x.place === place)}
+						<section class="flex flex-col items-center gap-2 border-2 border-t-[6px] border-border bg-card/85 px-4 text-center {place === 1 ? 'order-first border-t-primary py-10 md:order-none md:py-16' : 'py-8 md:py-10'}">
+							<span class="font-display leading-[0.8] font-black {place === 1 ? 'text-8xl md:text-[10rem]' : 'text-7xl md:text-8xl'}" style="color: var(--{place === 1 ? 'gold' : place === 2 ? 'silver' : 'bronze'})">{place}</span>
+							<span class="text-lg font-bold tracking-[0.3em] uppercase md:text-xl">{placeWord(place)}</span>
+							{#if w}
+								{@render face(w.photo, w.bib, place === 1 ? 'mt-2 size-28 md:size-40' : 'mt-2 size-20 md:size-28')}
+								<div class="mt-2 space-y-1">
+									{#each w.members?.length ? w.members : [{ name: w.name || 'Bib ' + w.bib }] as m}
+										<p class="font-bold uppercase {place === 1 ? 'text-3xl md:text-5xl' : 'text-2xl md:text-4xl'}">{m.name}</p>
+									{/each}
+									<p class="text-lg text-muted-foreground md:text-2xl">{w.members?.length && w.name ? `${w.name} · ` : ''}#{w.bib}{w.detail ? ` · ${w.detail}` : ''}</p>
+								</div>
+								<span class="mt-2 font-display leading-[0.85] font-black {place === 1 ? 'text-5xl md:text-7xl' : 'text-4xl md:text-6xl'}">{fmt(w.time)}</span>
+							{:else}
+								<span class="mt-4 text-2xl text-muted-foreground">—</span>
+							{/if}
+						</section>
+					{/each}
+				</div>
+				{#if podium.winners.some((x) => x.place > 3)}
+					<ol class="mx-auto mt-8 max-w-4xl divide-y-2 divide-border/30 border-2 border-border bg-card/85">
+						{#each podium.winners.filter((x) => x.place > 3) as w (w.bib)}
+							<li class="grid grid-cols-[3.5rem_1fr_auto] items-center gap-3 px-4 py-2 text-2xl md:text-3xl"><span class="font-display font-black">{w.place}</span><span class="truncate font-bold uppercase">{w.name || 'Bib ' + w.bib} <span class="font-normal text-muted-foreground">#{w.bib}</span></span><span class="font-display font-black">{fmt(w.time)}</span></li>
+						{/each}
+					</ol>
+				{/if}
+			</div>
+		</div>
+	{/if}
 	<header class="flex flex-wrap items-center justify-between gap-4 border-b-2 border-border pb-4">
 		<div>
 			<!-- the big screen is read from across the venue: everything up here is larger there -->
@@ -317,9 +385,9 @@
 				{connected ? 'Live' : 'Reconnecting…'}
 				<span class="font-normal tracking-normal text-muted-foreground normal-case">· {agoText}</span>
 			</p>
-			<h1 class="font-display leading-[0.85] font-black uppercase {data.kiosk ? 'text-7xl md:text-[10rem]' : 'text-5xl md:text-8xl'}">{res.event}</h1>
+			<h1 class="font-display leading-[0.85] font-black uppercase {data.kiosk ? 'text-5xl md:text-7xl' : 'text-4xl md:text-6xl'}">{res.event}</h1>
 		</div>
-		{#if data.logoV}<img src="/logo?v={data.logoV}" alt="" class="w-auto max-w-64 object-contain {data.kiosk ? 'h-24 md:h-40' : 'h-16 md:h-24'}" />{/if}
+		{#if data.logoV}<img src="/logo?v={data.logoV}" alt="" class="w-auto max-w-48 object-contain {data.kiosk ? 'h-16 md:h-24' : 'h-12 md:h-16'}" />{/if}
 	</header>
 
 	<div class="mt-4 flex flex-wrap items-center gap-2">
@@ -471,7 +539,10 @@
 				<div class="grid gap-4 p-4 md:grid-cols-2 xl:grid-cols-3">
 					{#each cat.awards as a (a.key)}
 						<section class="border-2 border-border">
-							<h3 class="bg-primary px-3 py-1 font-display text-3xl font-black text-primary-foreground uppercase md:text-4xl">{a.name}</h3>
+							<h3 class="flex items-center justify-between gap-2 bg-primary px-3 py-1 font-display text-3xl font-black text-primary-foreground uppercase md:text-4xl">
+								{a.name}
+								<button type="button" onclick={() => openPodium(a.key)} class="shrink-0 p-1 hover:opacity-70" title="Show {a.name} full screen" aria-label="Show {a.name} full screen"><Maximize class="size-6 md:size-7" strokeWidth={3} /></button>
+							</h3>
 							<ol>
 								{#each a.winners as w (w.bib)}
 									<li animate:flip={slide} class="grid grid-cols-[2.5rem_1fr_auto] items-center gap-3 border-b-2 border-border/15 px-3 py-2 last:border-b-0 md:grid-cols-[3.5rem_1fr_auto]">

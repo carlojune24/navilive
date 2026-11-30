@@ -44,10 +44,10 @@ const id = async (request: Request) => Number((await request.formData()).get('id
 export const load = async ({ params, url }) => {
 	const e = await ev(params.slug);
 	const [categories, archived, batches, participants, stations, reads] = await Promise.all([
-		q('select c.id, c.name, c.gun_ms, c.rank_by, c.release, count(p.id)::int as n from categories c left join participants p on p.category_id=c.id where c.event_id=$1 and c.archived_at is null group by c.id order by c.name', [e.id]),
-		q('select id, name from categories where event_id=$1 and archived_at is not null order by name', [e.id]),
+		q('select c.id, c.name, c.sort, c.gun_ms, c.rank_by, c.release, count(p.id)::int as n from categories c left join participants p on p.category_id=c.id where c.event_id=$1 and c.archived_at is null group by c.id order by c.sort, c.name', [e.id]),
+		q('select id, name from categories where event_id=$1 and archived_at is not null order by sort, name', [e.id]),
 		q('select b.id, b.category_id, b.name, b.gun_ms, b.release, count(p.id)::int as n from batches b join categories c on c.id=b.category_id left join participants p on p.batch_id=b.id where c.event_id=$1 group by b.id order by b.category_id, (case when b.name ~ \'^[0-9]+$\' then b.name::int end), b.name', [e.id]),
-		q('select p.id, p.bib, p.name, p.tag, p.gender, p.age, p.category_id, p.batch_id, p.penalty_ms::float8 as penalty_ms, p.penalty_note, p.release, c.name as category, (select (extract(epoch from ph.updated_at)*1000)::bigint from participant_photos ph where ph.participant_id=p.id) as photo, (select coalesce(json_agg(json_build_object(\'id\', m.id, \'name\', m.name, \'gender\', m.gender, \'age\', m.age, \'tag\', m.tag) order by m.leg, m.id), \'[]\') from team_members m where m.participant_id=p.id) as members from participants p left join categories c on c.id=p.category_id where p.event_id=$1 order by p.bib', [e.id]),
+		q('select p.id, p.bib, p.name, p.tag, p.gender, p.age, p.category_id, p.batch_id, p.penalty_ms::float8 as penalty_ms, p.penalty_note, p.wait_ms::float8 as wait_ms, p.wait_note, p.release, c.name as category, (select (extract(epoch from ph.updated_at)*1000)::bigint from participant_photos ph where ph.participant_id=p.id) as photo, (select coalesce(json_agg(json_build_object(\'id\', m.id, \'name\', m.name, \'gender\', m.gender, \'age\', m.age, \'tag\', m.tag) order by m.leg, m.id), \'[]\') from team_members m where m.participant_id=p.id) as members from participants p left join categories c on c.id=p.category_id where p.event_id=$1 order by p.bib', [e.id]),
 		q('select id, name, kind, ord, services from stations where event_id=$1 order by ord, id', [e.id]),
 		q(
 			`select r.id, r.read_at_ms, r.tag, r.device_id, r.source, r.voided, r.is_out, s.name as station,
@@ -77,7 +77,7 @@ export const load = async ({ params, url }) => {
 	// the ranked results and award podiums for the Results and Award list pages (print / export)
 	const resultsData = full.map((c) => ({
 		id: c.id, name: c.name, rankBy: c.rankBy, total: c.total, noStart: c.noStart, badStart: c.badStart,
-		rows: c.rows.map((r) => ({ rank: r.rank, bib: r.bib, name: r.name, gender: r.gender, age: r.age, time: r.time, finishAt: r.finishAt, overridden: r.overridden, penalty: r.penalty })),
+		rows: c.rows.map((r) => ({ rank: r.rank, bib: r.bib, name: r.name, gender: r.gender, age: r.age, time: r.time, finishAt: r.finishAt, overridden: r.overridden, penalty: r.penalty, wait: r.wait })),
 		awards: c.awards
 	}));
 	// who has reached which station, for the Progress page
@@ -104,12 +104,24 @@ export const load = async ({ params, url }) => {
 	return { readGuns, overrides, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug }, liveStart: { on: e.live_start, size: e.roll_size }, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
 };
 
+// blank -> null, a whole number -> it, anything else -> undefined (refused)
+const sortOf = (v: FormDataEntryValue | null) => {
+	const t = String(v ?? '').trim();
+	if (!t) return null;
+	const n = Number(t);
+	return Number.isInteger(n) && Math.abs(n) <= 100000 ? n : undefined;
+};
+
 export const actions = {
 	addCategory: async ({ request, params }) => {
 		const e = await ev(params.slug);
-		const name = String((await request.formData()).get('name') ?? '').trim();
+		const f = await request.formData();
+		const name = String(f.get('name') ?? '').trim();
 		if (!name) return fail(400, { error: 'Category name required' });
-		const added = await q('insert into categories(event_id, name) values($1,$2) on conflict do nothing returning id', [e.id, name]);
+		const sort = sortOf(f.get('sort'));
+		if (sort === undefined) return fail(400, { error: 'Order must be a whole number' });
+		// blank order = after the last category
+		const added = await q('insert into categories(event_id, name, sort) values($1,$2,coalesce($3,(select coalesce(max(sort),0)+1 from categories where event_id=$1))) on conflict do nothing returning id', [e.id, name, sort]);
 		if (!added.length) return { warning: `A category named "${name}" already exists. Nothing added.` };
 	},
 	// categories are archived, never deleted: results, reads and batches stay intact and Restore brings it back
@@ -120,6 +132,13 @@ export const actions = {
 	restoreCategory: async ({ request, params }) => {
 		const e = await ev(params.slug);
 		await q('update categories set archived_at=null where id=$1 and event_id=$2', [await id(request), e.id]);
+	},
+	setCategorySort: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const f = await request.formData();
+		const sort = sortOf(f.get('sort'));
+		if (sort === undefined || sort === null) return fail(400, { error: 'Order must be a whole number' });
+		await q('update categories set sort=$3 where id=$1 and event_id=$2', [Number(f.get('id')), e.id, sort]);
 	},
 	setRankBy: async ({ request, params }) => {
 		const e = await ev(params.slug);
@@ -432,7 +451,7 @@ export const actions = {
 		const places = Number(f.get('places'));
 		const brackets = String(f.get('brackets') ?? '').trim();
 		if (!Number.isInteger(places) || places < 1 || places > 10) return fail(400, { error: 'Places must be a whole number from 1 to 10' });
-		if (parseBrackets(brackets) === null) return fail(400, { error: 'Age brackets look like 18-29, 30-39, 60+ (comma separated, low to high)' });
+		if (parseBrackets(brackets) === null) return fail(400, { error: 'Age brackets look like 19 below, 20-29, 30-39, 60+ (comma separated, low to high)' });
 		let raw: unknown = {};
 		try {
 			raw = JSON.parse(String(f.get('config') ?? '{}'));
@@ -763,15 +782,17 @@ export const actions = {
 		await q("select pg_notify('reads', $1)", [String(e.id)]); // open boards re-rank
 		return { checkpointSaved: bib };
 	},
-	// a time penalty in minutes (0 clears it); it is added to the runner's or team's total time
+	// minutes (0 clears it) for one runner or team: kind=penalty is added to the total time, kind=wait is taken off it
 	setPenalty: async ({ request, params }) => {
 		const e = await ev(params.slug);
 		const f = await request.formData();
+		const wait = f.get('kind') === 'wait';
 		const bib = String(f.get('bib') ?? '').trim();
 		const min = Number(String(f.get('minutes') ?? '').replace(',', '.'));
 		const note = String(f.get('note') ?? '').trim().slice(0, 300);
-		if (!Number.isFinite(min) || min < 0 || min > 600) return fail(400, { error: 'Penalty must be 0 to 600 minutes.' });
-		const done = await q('update participants set penalty_ms=$3, penalty_note=$4 where event_id=$1 and bib=$2 returning id', [e.id, bib, Math.round(min * 60000), min ? note : '']);
+		if (!Number.isFinite(min) || min < 0 || min > 600) return fail(400, { error: `${wait ? 'Wait time' : 'Penalty'} must be 0 to 600 minutes.` });
+		const sql = wait ? 'update participants set wait_ms=$3, wait_note=$4 where event_id=$1 and bib=$2 returning id' : 'update participants set penalty_ms=$3, penalty_note=$4 where event_id=$1 and bib=$2 returning id';
+		const done = await q(sql, [e.id, bib, Math.round(min * 60000), min ? note : '']);
 		if (!done.length) return fail(404, { error: `No participant with bib ${bib}` });
 		await q("select pg_notify('reads', $1)", [String(e.id)]); // open boards re-rank
 		return { penaltySaved: bib };

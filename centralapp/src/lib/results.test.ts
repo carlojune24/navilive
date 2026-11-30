@@ -198,6 +198,17 @@ describe('penalty', () => {
 		expect(c.rows.map((r) => [r.bib, r.rank, r.time, r.penalty])).toEqual([['2', 1, 660000, undefined], ['1', 2, 720000, 120000]]);
 		expect(c.progress.find((r) => r.bib === '1')).toMatchObject({ time: 720000, penalty: 120000 });
 	});
+	it('wait time is taken off the total time, penalty still added; both can change the order', () => {
+		const p = [{ ...two[0], waitMs: 180000 }, { ...two[1], penaltyMs: 30000 }];
+		const [c] = computeResults(cats, p, st, reads, 'own');
+		// 1: 600000 + 120000 - 180000 = 540000; 2: 660000 + 30000 = 690000
+		expect(c.rows.map((r) => [r.bib, r.rank, r.time, r.penalty, r.wait])).toEqual([['1', 1, 540000, 120000, 180000], ['2', 2, 690000, 30000, undefined]]);
+		expect(c.progress.find((r) => r.bib === '1')).toMatchObject({ time: 540000, penalty: 120000, wait: 180000 });
+	});
+	it('wait time never makes a time negative', () => {
+		const [c] = computeResults(cats, [{ ...two[1], waitMs: 9e9 }], st, reads, 'own');
+		expect(c.rows[0].time).toBe(0);
+	});
 });
 
 describe('how each first read got in (progress src)', () => {

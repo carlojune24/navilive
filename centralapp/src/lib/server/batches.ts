@@ -63,7 +63,7 @@ export async function loadStarts(slug: string, admin: boolean) {
 	const [ev] = await q<{ id: number; live_start: boolean; roll_size: number }>('select id, live_start, roll_size from events where slug=$1', [slug]);
 	if (!ev?.live_start) return null;
 	const [cats, ps, bs] = await Promise.all([
-		q<{ id: number; name: string }>('select id, name from categories where event_id=$1 and archived_at is null order by name', [ev.id]),
+		q<{ id: number; name: string }>('select id, name from categories where event_id=$1 and archived_at is null order by sort, name', [ev.id]),
 		q<{ category_id: number; batch_id: number | null } & StartRunner>("select category_id, batch_id, bib, name, coalesce(gender,'') as gender from participants where event_id=$1 order by bib", [ev.id]),
 		q<{ id: number; name: string; category_id: number; gun_ms: number | null }>('select b.id, b.name, b.category_id, b.gun_ms from batches b join categories c on c.id=b.category_id where c.event_id=$1 order by b.id desc', [ev.id])
 	]);

@@ -27,8 +27,8 @@ export type Row = { bib: string; name: string; category: string; tag: string; ge
 
 /** m/male/man/men -> 'M', f/female/woman/women -> 'F'; anything else is left blank rather than guessed. */
 export function normGender(s: string): string {
-	const t = s.trim().toLowerCase();
-	return /^(m|male|man|men|boy)$/.test(t) ? 'M' : /^(f|female|woman|women|girl)$/.test(t) ? 'F' : '';
+	const t = s.trim().toLowerCase().replace(/[’']s$|s$/, '');
+	return /^(m|male|man|men|boy|gent|guy)$/.test(t) ? 'M' : /^(f|w|female|woman|women|girl|lady|ladie)$/.test(t) ? 'F' : '';
 }
 
 /** Whole number 1-120, else null. */
