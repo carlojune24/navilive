@@ -451,7 +451,7 @@ export const actions = {
 		const places = Number(f.get('places'));
 		const brackets = String(f.get('brackets') ?? '').trim();
 		if (!Number.isInteger(places) || places < 1 || places > 10) return fail(400, { error: 'Places must be a whole number from 1 to 10' });
-		if (parseBrackets(brackets) === null) return fail(400, { error: 'Age brackets look like 18-29, 30-39, 60+ (comma separated, low to high)' });
+		if (parseBrackets(brackets) === null) return fail(400, { error: 'Age brackets look like 19 below, 20-29, 30-39, 60+ (comma separated, low to high)' });
 		let raw: unknown = {};
 		try {
 			raw = JSON.parse(String(f.get('config') ?? '{}'));

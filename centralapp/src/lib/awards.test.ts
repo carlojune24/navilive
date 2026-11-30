@@ -27,10 +27,22 @@ const withCat = (c: AwardConfig['categories'][string]): AwardConfig => ({ ...DEF
 
 describe('parseBrackets', () => {
 	it('parses ranges and open-ended, rejects junk', () => {
-		expect(parseBrackets('18-29, 30-39, 60+')!.map((b) => [b.label, b.min, b.max])).toEqual([['18-29', 18, 29], ['30-39', 30, 39], ['60+', 60, 200]]);
+		expect(parseBrackets('18-29, 30-39, 60+')!.map((b) => [b.label, b.min, b.max])).toEqual([['18-29', 18, 29], ['30-39', 30, 39], ['60 & above', 60, 200]]);
 		expect(parseBrackets('abc')).toBeNull();
 		expect(parseBrackets('40-30')).toBeNull();
 		expect(parseBrackets('')).toEqual([]);
+	});
+	it('accepts "and below" / "and above" in several spellings, named "19 & below" / "60 & above"', () => {
+		for (const t of ['-19', '19-', '19 below', '19 & below', '19 and below', '19 under', '0-19'])
+			expect(parseBrackets(t)!.map((b) => [b.label, b.min, b.max]), t).toEqual([['19 & below', 0, 19]]);
+		for (const t of ['60+', '60 above', '60 & above', '60 And Above', '60 over'])
+			expect(parseBrackets(t)!.map((b) => [b.label, b.min, b.max]), t).toEqual([['60 & above', 60, 200]]);
+		expect(parseBrackets('19 below, 20-29, 60+')!.map((b) => b.label)).toEqual(['19 & below', '20-29', '60 & above']);
+		expect(parseBrackets('19 sideways')).toBeNull();
+	});
+	it('names age groups the same way when typed per category (From 0 / no To)', () => {
+		const cfg = withCat({ brackets: [{ min: 0, max: 19, men: true, women: true }, { min: 50, max: null, men: true, women: true }] });
+		expect(resolveOptions(def, cfg, 7).groups.map((g) => g.label)).toEqual(['19 & below', '50 & above']);
 	});
 });
 
@@ -98,12 +110,12 @@ describe('per-category choices', () => {
 	it('age groups off removes them all; own brackets replace the defaults', () => {
 		expect(buildAwards(field, opts({ categories: withCat({ ageGroups: false }).categories })).map((x) => x.key)).toEqual(['overall', 'M', 'F']);
 		const a = buildAwards(field, opts({ categories: withCat({ brackets: [{ min: 30, max: null, men: true, women: false }] }).categories }));
-		expect(a.map((x) => x.name)).toEqual(['Overall', 'Men Overall', 'Women Overall', 'Men 30+']);
-		expect(bibs(a, 'M:30+')).toEqual(['3', '5']);
+		expect(a.map((x) => x.name)).toEqual(['Overall', 'Men Overall', 'Women Overall', 'Men 30 & above']);
+		expect(bibs(a, 'M:30 & above')).toEqual(['3', '5']);
 	});
 	it('a bracket can award everyone regardless of gender', () => {
 		const a = buildAwards(field, opts({ categories: withCat({ brackets: [{ min: 30, max: null, men: false, women: false, all: true }] }).categories }));
-		expect(bibs(a, 'A:30+')).toEqual(['3', '4', '5']);
+		expect(bibs(a, 'A:30 & above')).toEqual(['3', '4', '5']);
 	});
 });
 
@@ -171,7 +183,7 @@ describe('resolveOptions', () => {
 	it('uses the event defaults when a category has no settings', () => {
 		const o = resolveOptions({ places: 4, brackets: DEFAULT_BRACKETS, exclusive: true }, DEFAULT_CONFIG, 1);
 		expect(o).toMatchObject({ places: 4, overall: false, men: true, women: true, exclusive: true, youngest: false });
-		expect(o.groups.map((g) => g.label)).toEqual(['18-29', '30-39', '40-49', '50-59', '60+']);
+		expect(o.groups.map((g) => g.label)).toEqual(['18-29', '30-39', '40-49', '50-59', '60 & above']);
 	});
 });
 

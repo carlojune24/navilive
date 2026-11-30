@@ -126,7 +126,8 @@
 				</div>
 				<div class="min-w-64 flex-1">
 					<Label class={lbl} for="ab">Default age brackets</Label>
-					<Input id="ab" name="brackets" bind:value={defaultBrackets} class="h-11 border-2" placeholder="18-29, 30-39, 40-49, 60+" />
+					<Input id="ab" name="brackets" bind:value={defaultBrackets} class="h-11 border-2" placeholder="19 below, 20-29, 30-39, 40-49, 60+" aria-describedby="ab-help" />
+					<p id="ab-help" class="mt-1 text-sm text-muted-foreground">Comma separated, youngest first. <b>19 below</b> or <b>-19</b> = 19 &amp; below, <b>20-29</b> = 20 to 29, <b>60+</b> = 60 &amp; above. Example: 19 below, 20-29, 30-39, 40-49, 50-59, 60+</p>
 				</div>
 			</div>
 			<label class="flex items-start gap-3 text-lg">
