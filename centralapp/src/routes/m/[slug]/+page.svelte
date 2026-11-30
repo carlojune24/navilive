@@ -3,7 +3,7 @@
 	// through the normal upload endpoint, so results, splits and the board need no special case.
 	// shortcut: auth is the event's own API key, the same one the station laptops hold, so there is no
 	// per-marshal revocation — rotating the key cuts off the laptops too. Add marshal keys if that bites.
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import { applyLocal, gunsOf, marshalBeat, newlyStarted, parseWaitCfg, runnerState, seenBy, undoLocked, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
@@ -50,8 +50,8 @@
 	// the bottom bar: who is on the way, who is at the station now, who is done here, everyone
 	type View = 'incoming' | 'here' | 'done' | 'all';
 	const TABS: { id: View; label: string; icon: string; hint: string; empty: string }[] = [
-		{ id: 'incoming', label: 'Incoming', icon: '▶', hint: 'Tap a runner when they ARRIVE → IN', empty: 'Nobody on the way. When a batch starts, its runners appear here.' },
-		{ id: 'here', label: 'Here', icon: '●', hint: 'Waiting: tap when they go IN · In: tap when they LEAVE → OUT', empty: 'Nobody is at the station.' },
+		{ id: 'incoming', label: 'Incoming', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. When a batch starts, its runners appear here.' },
+		{ id: 'here', label: 'Here', icon: '●', hint: 'Tap a runner when they LEAVE → OUT', empty: 'Nobody is IN here.' },
 		{ id: 'done', label: 'Done', icon: '✓', hint: 'Checked out. Tap Undo if it was a mistake.', empty: 'Nobody is done here yet.' },
 		{ id: 'all', label: 'All', icon: '≡', hint: 'Every runner. Tap to tag IN, tap again for OUT.', empty: 'No runners.' }
 	];
@@ -157,14 +157,46 @@
 	/** Which bottom-bar list a runner belongs to now. A missed runner is done, but can still be tapped IN from Done. */
 	const inView = (p: Person, v: View) => {
 		const ph = phase(p);
-		if (v === 'incoming') return (ph === 'waiting' || ph === 'incoming') && started(p);
-		if (v === 'here') return ph === 'in' || ph === 'queued';
+		if (v === 'incoming') return (ph === 'waiting' || ph === 'incoming' || ph === 'queued') && started(p);
+		if (v === 'here') return ph === 'in';
 		if (v === 'done') return ph === 'out' || ph === 'left' || ph === 'missed';
 		return true;
 	};
 	const counts = $derived(Object.fromEntries(TABS.map((t) => [t.id, pool.filter((p) => inView(p, t.id)).length])) as Record<View, number>);
 	const searching = $derived(qText.trim() !== '');
 	const tab = $derived(TABS.find((t) => t.id === view) ?? TABS[0]);
+	// everyone queued at this station right now (every category, whatever the filter), longest wait first: the strip
+	// under the header and the Here tab show them from any tab
+	const waitingNow = $derived(
+		(board?.participants ?? [])
+			.flatMap((p) => (phase(p) === 'queued' ? [{ p, since: waitingSince(p) ?? now }] : []))
+			.sort((a, b) => a.since - b.since)
+	);
+	/** Where a WAIT stands now: locked (no tap yet), grace (IN = no wait), or counting. */
+	const waitStage = (since: number) => {
+		const t = Math.max(0, now - since);
+		const lockMs = waitCfg.lockS * 1000;
+		const freeMs = (waitCfg.lockS + waitCfg.graceS) * 1000;
+		return t < lockMs ? { stage: 'locked' as const, text: `Locked ${Math.ceil((lockMs - t) / 1000)} s` } : t < freeMs ? { stage: 'grace' as const, text: `Grace ${dur(freeMs - t)}` } : { stage: 'counting' as const, text: `Wait ${dur(waitCredit(0, t, waitCfg))}` };
+	};
+	// a chip in the strip: go to Here, bring that runner's card into view and flash it
+	let flashBib = $state('');
+	async function showWaiting(bib: string) {
+		view = 'incoming';
+		qText = '';
+		await tick();
+		document.getElementById(`r-${bib}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+		flashBib = bib;
+		setTimeout(() => flashBib === bib && (flashBib = ''), 1500);
+	}
+	// the moment a grace runs out the wait starts counting: buzz (and beep) once per runner, so it is not missed
+	let nudged = new Set<string>();
+	$effect(() => {
+		const counting = new Set(waitingNow.filter((w) => waitStage(w.since).stage === 'counting').map((w) => w.p.bib));
+		const fresh = [...counting].some((b) => !nudged.has(b));
+		nudged = counting; // a runner who went IN or whose WAIT was undone drops out, so a new WAIT nudges again
+		if (fresh) graceOver();
+	});
 	const rows = $derived.by(() => {
 		const needle = qText.trim().toLowerCase();
 		// a search spans the whole event and every state: at a checkpoint you look up the bib in front of you, not a tab
@@ -197,20 +229,34 @@
 		return { done: mem.filter(isDone).length, total: mem.length };
 	};
 
-	// a gun banner stays up until the marshal dismisses it: once the whole batch is through here it
-	// turns into a done notice rather than vanishing, so nobody is left wondering if the wave passed
-	const alerts = $derived.by(() => {
+	// Gun starts and finished waves are short toasts, not banners: banners piled up and pushed the runners off the
+	// screen. A batch that started while this page was open is watched until everyone in it is done here, then a
+	// "done" toast says the wave has passed, once.
+	const TOAST_MS = 5000;
+	// marshal toasts: solid colour, thick border, big condensed type, readable in sunlight at arm's length.
+	// Inline style, so it wins over the toast library's own look; the admin pages keep theirs
+	const loud = (bg: string, fg: string, big = false) => ({
+		style: `background:${bg};color:${fg};border:3px solid var(--border);border-radius:0;font-family:var(--font-display);text-transform:uppercase;font-weight:900;letter-spacing:.01em;font-size:${big ? '1.5rem' : '1.15rem'};line-height:1.1;padding:${big ? '18px 20px' : '12px 16px'};box-shadow:0 6px 0 rgba(0,0,0,.25)`,
+		actionButtonStyle: 'background:#fff;color:#101116;border:2px solid #101116;border-radius:0;font-weight:900;font-size:.95rem;padding:0 12px;height:36px;text-transform:uppercase'
+	});
+	const TAP_LOOK: Record<Kind, [string, string]> = { wait: ['var(--checkpoint)', '#101116'], in: ['var(--start)', 'var(--background)'], out: ['var(--primary)', 'var(--primary-foreground)'] };
+	const bad = (m: string) => toast.error(m, loud('var(--finish)', '#fff'));
+	const catName = (b: Batch) => board?.categories.find((c) => c.id === b.category_id)?.name ?? '';
+	$effect(() => {
 		const bd = board;
 		const st = stationId;
-		if (!bd || st === null) return [];
-		return announced.flatMap((id) => {
+		if (!bd || st === null || !announced.length) return;
+		const passed: number[] = [];
+		for (const id of announced) {
 			const b = bd.batches.find((x) => x.id === id);
-			if (!b || b.gun_ms === null || b.gun_ms === undefined) return []; // start retracted: the notice goes with it
+			if (!b || b.gun_ms == null) { passed.push(id); continue; } // start retracted: stop watching
 			const members = bd.participants.filter((p) => p.batch_id === b.id);
-			const done = members.length > 0 && members.every(isDone);
-			const last = done ? Math.max(...members.map((p) => outs.get(p.bib)?.get(st) ?? seen.get(p.bib)?.get(st) ?? 0)) : null;
-			return [{ b, cat: bd.categories.find((c) => c.id === b.category_id)?.name ?? '', done, n: members.length, last }];
-		});
+			if (!members.length || !members.every(isDone)) continue;
+			const last = Math.max(...members.map((p) => outs.get(p.bib)?.get(st) ?? seen.get(p.bib)?.get(st) ?? 0));
+			toast.success(`✓ ${catName(b)} Batch ${b.name} done — all ${members.length} through ${station?.name ?? ''}, last ${clock(last)}`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
+			passed.push(id);
+		}
+		if (passed.length) announced = announced.filter((id) => !passed.includes(id));
 	});
 
 	function toggleSound() {
@@ -275,6 +321,30 @@
 		}
 	}
 
+	/** A waiting runner's grace just ran out: a long double buzz and a low-high beep, unlike any tap. */
+	function graceOver() {
+		try {
+			navigator.vibrate?.([120, 80, 120]);
+			if (!sound) return;
+			audio ??= new AudioContext();
+			void audio.resume();
+			const t0 = audio.currentTime;
+			[520, 780].forEach((f, i) => {
+				const o = audio!.createOscillator();
+				const g = audio!.createGain();
+				o.frequency.value = f;
+				g.gain.setValueAtTime(0.0001, t0 + i * 0.18);
+				g.gain.exponentialRampToValueAtTime(0.18, t0 + i * 0.18 + 0.02);
+				g.gain.exponentialRampToValueAtTime(0.0001, t0 + i * 0.18 + 0.16);
+				o.connect(g).connect(audio!.destination);
+				o.start(t0 + i * 0.18);
+				o.stop(t0 + i * 0.18 + 0.17);
+			});
+		} catch {
+			/* no vibration or audio on this phone */
+		}
+	}
+
 	// shortcut: `mine` is kept for the whole event so Undo always works, and is re-serialised on every
 	// tap. Past a few thousand taps on one phone, write the entries individually instead.
 	const save = () => {
@@ -289,7 +359,7 @@
 			if (document.fullscreenElement) await document.exitFullscreen();
 			else await document.documentElement.requestFullscreen({ navigationUI: 'hide' });
 		} catch {
-			toast.error('This browser would not go fullscreen. Add the page to the Home Screen instead.');
+			bad('This browser would not go fullscreen. Add the page to the Home Screen instead.');
 		}
 		menuOpen = false;
 	}
@@ -322,11 +392,10 @@
 	let ask = $state<{ title: string; body: string; action: string; run: () => void } | null>(null);
 	const who = (p: Person) => `${p.bib}${p.name ? ` (${p.name})` : ''}`;
 
-	// the WAIT or IN question for a runner just arrived; null = closed
-	let choose = $state<Person | null>(null);
 	const LABEL: Record<Kind, string> = { in: 'IN', out: 'OUT', wait: 'WAIT' };
 
-	/** A runner arriving gets the WAIT-or-IN question. Waiting: tap = IN once the lock is over. In: tap = OUT. Done: only Undo. */
+	/** Tap → WAIT (arrived), tap → IN (once the lock is over; within the grace no wait counts), tap → OUT. The runner stays
+	 *  on Incoming until they are IN. Done: only Undo. */
 	function tap(p: Person) {
 		if (!station) return;
 		const ph = phase(p);
@@ -344,8 +413,8 @@
 		if (finished(p)) return;
 		// a mis-tap on a batch that has not started is the usual cause: ask first
 		const b = p.batch_id ? batchById.get(p.batch_id) : null;
-		if (b && !b.gun_ms) ask = { title: 'Batch not started', body: `${who(p)} is in Batch ${b.name}, which has not started yet. Tag anyway?`, action: 'Tag anyway', run: () => (choose = p) };
-		else choose = p;
+		if (b && !b.gun_ms) ask = { title: 'Batch not started', body: `${who(p)} is in Batch ${b.name}, which has not started yet. Tag anyway?`, action: 'Tag anyway', run: () => commitTap(p, 'wait') };
+		else commitTap(p, 'wait');
 	}
 
 	function commitTap(p: Person, k: Kind) {
@@ -362,7 +431,7 @@
 		void flush();
 		feedback(k === 'out');
 		const credit = waitedFrom !== null ? waitCredit(waitedFrom, qd.read_at_ms, waitCfg) : 0;
-		toast.success(`${LABEL[k]} ${who(p)}${waitedFrom !== null ? (credit ? ` · waited ${dur(credit)}` : ' · no wait counted') : ''}`, { duration: 8000, action: { label: 'Undo', onClick: () => undoNow(p, k) } });
+		toast.success(`${LABEL[k]} ${who(p)}${waitedFrom !== null ? (credit ? ` · waited ${dur(credit)}` : ' · no wait counted') : ''}`, { duration: 8000, action: { label: 'Undo', onClick: () => undoNow(p, k) }, ...loud(...TAP_LOOK[k]) });
 	}
 
 	/** This device's tap for `p` here that can still be undone, or null (the reason is shown). Undo goes back in order: OUT, IN, WAIT. */
@@ -370,11 +439,11 @@
 		const prev = mine[mineKey(p, k)];
 		if (!prev || prev.voided || !station) return null;
 		if (k !== 'out' && outs.get(p.bib)?.has(station.id)) {
-			toast.error(`${p.bib} is checked OUT. Undo the OUT first.`);
+			bad(`${p.bib} is checked OUT. Undo the OUT first.`);
 			return null;
 		}
 		if (k === 'wait' && waitingSince(p) === null) {
-			toast.error(`${p.bib} is IN. Undo the IN first.`);
+			bad(`${p.bib} is IN. Undo the IN first.`);
 			return null;
 		}
 		if (locked(p)) {
@@ -407,7 +476,7 @@
 	}
 
 	function alertLocked(p: Person) {
-		toast.error(`${p.bib} already has a later read, so this tag can't be undone here. Ask the organizer to fix it on the Reads page.`);
+		bad(`${p.bib} already has a later read, so this tag can't be undone here. Ask the organizer to fix it on the Reads page.`);
 	}
 
 	function badKey(message: string) {
@@ -442,9 +511,9 @@
 				const k = Object.keys(mine).find((k) => mine[k].bib === r.bib && mine[k].read_at_ms === r.read_at_ms && mine[k].tag === r.tag);
 				if (k) (mine = { ...mine, [k]: { ...mine[k], voided: false } }), save();
 				// an IN undo is also refused while its OUT stands (another phone's OUT, say): that needs a different hint
-				if (p && !r.out && r.station === station?.name && outs.get(r.bib)?.has(station.id)) toast.error(`${r.bib} is checked OUT. Undo the OUT first.`);
+				if (p && !r.out && r.station === station?.name && outs.get(r.bib)?.has(station.id)) bad(`${r.bib} is checked OUT. Undo the OUT first.`);
 				// a WAIT undo is refused while the IN that ended it stands
-				else if (p && r.wait && r.station === station?.name && waitingSince(p) === null) toast.error(`${r.bib} is IN. Undo the IN first.`);
+				else if (p && r.wait && r.station === station?.name && waitingSince(p) === null) bad(`${r.bib} is IN. Undo the IN first.`);
 				else if (p) alertLocked(p);
 			}
 			if (out.locked?.length) void refresh();
@@ -496,6 +565,11 @@
 			prevGuns = gunsOf(b.batches);
 			if (fired.length) {
 				announced = [...new Set([...announced, ...fired.map((x) => x.id)])];
+				// one toast however many went at once: "DUO Batch 4, 5 is GO"
+				const byCat = new Map<string, string[]>();
+				for (const x of fired) byCat.set(catName(x), [...(byCat.get(catName(x)) ?? []), x.name]);
+				const what = [...byCat].map(([c, ns]) => `${c} Batch ${ns.join(', ')}`).join(' · ');
+				toast(`● ${what} ${fired.length > 1 ? 'are' : 'is'} GO — gun ${clock(Math.max(...fired.map((x) => x.gun_ms ?? 0)))}`, { duration: TOAST_MS, ...loud('var(--start)', 'var(--background)', true) });
 				if (sound) alarm(); // one alarm however many went at once
 			}
 			online = true;
@@ -644,7 +718,7 @@
 		const poll = setInterval(refresh, 30000);
 		const push = setInterval(flush, 4000);
 		const beats = setInterval(beat, BEAT_MS);
-		const tick = setInterval(() => (now = Date.now() + offset), 1000);
+		const clockTick = setInterval(() => (now = Date.now() + offset), 1000);
 		const up = () => {
 			online = true;
 			void flush();
@@ -672,7 +746,7 @@
 			clearInterval(poll);
 			clearInterval(push);
 			clearInterval(beats);
-			clearInterval(tick);
+			clearInterval(clockTick);
 			void wakeLock?.release().catch(() => {});
 			removeEventListener('online', up);
 			removeEventListener('offline', down);
@@ -715,92 +789,69 @@
 	<link rel="apple-touch-icon" href="/marshal-icon.svg" />
 </svelte:head>
 
-<!-- every card: bib, team (or runner) name and a team's runners; the section header above says which batch -->
-{#snippet head(p: Person, dim: boolean)}
-	<span class="font-display text-3xl leading-none font-black sm:text-4xl">{p.bib}</span>
-	<span class="w-full truncate {dim ? 'text-muted-foreground' : ''}">{p.name}</span>
-	{#if p.members?.length}<span class="w-full truncate text-sm {dim ? 'text-muted-foreground' : ''}">{p.members.join(', ')}</span>{/if}
-{/snippet}
-
-<!-- one runner, in words as well as color: what happened here and what the next tap does -->
-{#snippet card(p: Person, st: Station)}
+<!-- one runner per row: bib, team and runners, and one big button that says what the next tap does.
+     A coloured stripe on the left and the words on the button carry the state, never colour alone. -->
+{#snippet row(p: Person, st: Station)}
 	{@const ph = phase(p)}
 	<!-- the IN: after a WAIT, the tap that ended it; otherwise the arrival -->
 	{@const inAt = ins.get(p.bib)?.get(st.id) ?? seen.get(p.bib)?.get(st.id) ?? 0}
 	{@const outAt = outs.get(p.bib)?.get(st.id) ?? 0}
 	{@const waitAt = waits.get(p.bib)?.get(st.id)}
 	{@const waited = waitAt !== undefined && waitAt <= inAt ? waitCredit(waitAt, inAt, waitCfg) : 0}
-	{#if ph === 'queued'}
-		<!-- WAIT: locked first (no double tap), then a grace countdown (IN now = no wait), then the wait counts up -->
-		{@const since = Math.max(0, now - (waitingSince(p) ?? now))}
-		{@const lockMs = waitCfg.lockS * 1000}
-		{@const freeMs = (waitCfg.lockS + waitCfg.graceS) * 1000}
-		{#if since < lockMs}
-			<div class="{cardCls} border-4 bg-card" style="border-color:var(--checkpoint)" aria-disabled="true">
-				{@render head(p, false)}
-				<span class="mt-2 text-base font-black uppercase sm:text-lg">&#9208;&#xFE0E; Waiting</span>
-				<span class="text-sm font-bold uppercase text-muted-foreground">Locked {Math.ceil((lockMs - since) / 1000)} s</span>
-				{#if mine[mineKey(p, 'wait')] && !mine[mineKey(p, 'wait')].voided}
-					<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, 'wait')}>Undo Wait</Button>
-				{/if}
-			</div>
-		{:else}
-			<div class="{cardCls} border-4 bg-card" style="border-color:var(--checkpoint)">
-				<button type="button" onclick={() => tap(p)} class="flex w-full flex-col items-start text-left">
-					{@render head(p, false)}
-					{#if since < freeMs}
-						<span class="mt-2 text-base font-black uppercase sm:text-lg">Grace {dur(freeMs - since)}</span>
-						<span class="text-sm font-bold uppercase">&#9654; Tap = In &middot; no wait</span>
-					{:else}
-						<span class="mt-2 text-base font-black uppercase sm:text-lg">Wait {dur(waitCredit(0, since, waitCfg))}</span>
-						<span class="text-sm font-bold uppercase">&#9654; Tap = In</span>
-					{/if}
-				</button>
-				{#if mine[mineKey(p, 'wait')] && !mine[mineKey(p, 'wait')].voided}
-					<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, 'wait')}>Undo Wait</Button>
-				{/if}
-			</div>
-		{/if}
-	{:else if ph === 'in'}
-		<div class="{cardCls} bg-start text-background">
-			<button type="button" onclick={() => tap(p)} class="flex w-full flex-col items-start text-left">
-				{@render head(p, false)}
-				<span class="mt-2 font-bold uppercase">&#10003; In {clock(inAt)}{waited ? ` · waited ${dur(waited)}` : ''}</span>
-				<span class="text-base font-black uppercase sm:text-lg">&#9654; Tap = Out</span>
-			</button>
-			{#if mine[mineKey(p)] && !mine[mineKey(p)].voided}
-				<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, 'in')}>Undo In</Button>
-			{/if}
-		</div>
-	{:else if ph === 'out' || ph === 'left'}
-		<div class="{cardCls} bg-primary text-primary-foreground">
-			{@render head(p, false)}
-			{#if ph === 'out'}
-				<span class="mt-2 text-base font-black uppercase sm:text-lg">&#10003; Out {clock(outAt)}</span>
-				<span class="text-xs font-bold uppercase sm:text-sm">In {clock(inAt)} &middot; {dur(Math.max(0, outAt - inAt))} here{waited ? ` · waited ${dur(waited)}` : ''}</span>
-			{:else}
-				<span class="mt-2 font-bold uppercase">&#10003; In {clock(inAt)} &middot; left, read further on</span>
-			{/if}
-			{#if ph === 'out' && mine[mineKey(p, 'out')] && !mine[mineKey(p, 'out')].voided}
-				{#if locked(p)}
-					<span class="mt-2 self-end text-sm font-bold uppercase" title="Already read at a later checkpoint or the finish. The organizer can fix it on the Reads page.">Locked</span>
-				{:else}
-					<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, 'out')}>Undo Out</Button>
-				{/if}
-			{/if}
-		</div>
-	{:else if ph === 'missed' && finished(p)}
-		<div class="{cardCls} border-destructive bg-card" aria-disabled="true">
-			{@render head(p, true)}
-			<span class="mt-2 font-bold text-destructive uppercase">Missed here &middot; finished</span>
-		</div>
-	{:else}
-		<button type="button" onclick={() => tap(p)} class="{cardCls} {ph === 'incoming' ? 'bg-checkpoint text-background' : ph === 'missed' ? 'border-destructive bg-card' : 'bg-card'}">
-			{@render head(p, ph !== 'incoming')}
-			{#if ph !== 'waiting'}<span class="mt-2 text-sm font-bold uppercase {ph === 'missed' ? 'text-destructive' : ''}">{ph === 'incoming' ? 'Coming here' : 'Missed here'}</span>{/if}
-			<span class="{ph === 'waiting' ? 'mt-2' : ''} text-base font-black uppercase sm:text-lg">&#9654; Tap = In / Wait</span>
+	{@const ws = ph === 'queued' ? waitStage(waitingSince(p) ?? now) : null}
+	{@const dead = ph === 'out' || ph === 'left' || (ph === 'missed' && finished(p))}
+	{@const a =
+		ph === 'queued'
+			? ws!.stage === 'locked'
+				? { label: 'Wait', sub: ws!.text, tone: 'border-dashed bg-card text-muted-foreground', stripe: 'var(--checkpoint)' }
+				: ws!.stage === 'grace'
+					? { label: 'In', sub: ws!.text, tone: 'bg-card', stripe: 'var(--checkpoint)' }
+					: { label: 'In', sub: ws!.text, tone: 'bg-checkpoint text-background', stripe: 'var(--checkpoint)' }
+			: ph === 'in'
+				? { label: 'Out', sub: '', tone: 'bg-start text-background', stripe: 'var(--start)' }
+				: ph === 'out'
+					? { label: '✓ Out', sub: clock(outAt), tone: 'bg-primary text-primary-foreground', stripe: 'var(--primary)' }
+					: ph === 'left'
+						? { label: '✓ Left', sub: '', tone: 'bg-primary text-primary-foreground', stripe: 'var(--primary)' }
+						: ph === 'missed' && finished(p)
+							? { label: '—', sub: '', tone: 'bg-card text-muted-foreground', stripe: 'var(--finish)' }
+							: { label: 'Arrived', sub: '', tone: 'bg-card', stripe: ph === 'missed' ? 'var(--finish)' : ph === 'incoming' ? 'var(--checkpoint)' : 'transparent' }}
+	<!-- the one line under the name: what has happened here so far -->
+	{@const note =
+		ph === 'queued'
+			? `⏸ Waiting since ${clock(waitingSince(p) ?? now)}`
+			: ph === 'in'
+				? `In ${clock(inAt)}${waited ? ` · waited ${dur(waited)}` : ''}`
+				: ph === 'out'
+					? `In ${clock(inAt)} · ${dur(Math.max(0, outAt - inAt))} here${waited ? ` · waited ${dur(waited)}` : ''}`
+					: ph === 'left'
+						? `In ${clock(inAt)} · read further on`
+						: ph === 'missed'
+							? finished(p) ? 'Missed here · finished' : 'Missed here'
+							: ph === 'incoming'
+								? 'Coming here'
+								: ''}
+	{@const undoK = (ph === 'queued' ? 'wait' : ph === 'in' ? 'in' : ph === 'out' && !locked(p) ? 'out' : null) as Kind | null}
+	{@const canUndo = undoK !== null && !!mine[mineKey(p, undoK)] && !mine[mineKey(p, undoK)].voided}
+	<div id="r-{p.bib}" class="flex min-h-[4.75rem] items-stretch border-2 border-border bg-card [content-visibility:auto] [contain-intrinsic-size:auto_4.75rem] {flashBib === p.bib ? 'outline outline-4 outline-offset-2 outline-primary' : ''}">
+		<span class="w-2 shrink-0" style="background:{a.stripe}" aria-hidden="true"></span>
+		<button type="button" onclick={() => tap(p)} disabled={dead} class="flex min-w-0 flex-1 items-center gap-3 py-2 pr-2 pl-3 text-left touch-manipulation active:bg-accent disabled:active:bg-transparent">
+			<span class="min-w-[4.5rem] shrink-0 font-display text-3xl leading-none font-black sm:text-4xl">{p.bib}</span>
+			<span class="min-w-0 flex-1">
+				<span class="block truncate font-bold leading-tight">{p.name}</span>
+				{#if p.members?.length}<span class="block truncate text-sm leading-tight text-muted-foreground">{p.members.join(', ')}</span>{/if}
+				{#if note}<span class="mt-0.5 block truncate text-xs font-bold uppercase {ph === 'missed' ? 'text-destructive' : ''}">{note}</span>{/if}
+			</span>
+			<!-- the action: what this tap does, big enough to hit while walking -->
+			<span class="flex h-14 w-[6.5rem] shrink-0 flex-col items-center justify-center border-2 border-border px-1 text-center leading-none uppercase sm:w-28 {a.tone}" style={ph === 'queued' && ws!.stage === 'grace' ? 'border-color:var(--checkpoint);border-width:3px' : ''}>
+				<span class="font-display text-2xl font-black">{a.label}</span>
+				{#if a.sub}<span class="mt-0.5 text-xs font-black tabular-nums">{a.sub}</span>{/if}
+			</span>
 		</button>
-	{/if}
+		{#if canUndo}
+			<button type="button" onclick={() => undo(p, undoK!)} class="w-14 shrink-0 border-l-2 border-border text-xs font-bold text-muted-foreground uppercase touch-manipulation" aria-label="Undo {LABEL[undoK!]} for {p.bib}">Undo</button>
+		{/if}
+	</div>
 {/snippet}
 
 <main class="min-h-dvh bg-background py-3 {padX}">
@@ -851,23 +902,27 @@
 					<button type="button" class="size-10 shrink-0 border-2 border-border bg-card text-2xl font-black touch-manipulation sm:size-11" aria-label="Menu" onclick={() => (menuOpen = true)}>&#9776;</button>
 				</div>
 
-				<!-- on a tablet or laptop, search and the filter share a row -->
-				<div class="space-y-2 md:flex md:items-center md:gap-3 md:space-y-0">
-					<div class="relative md:flex-1">
+				<!-- search; the category filter lives in the menu (most marshals see every category), shown here only while on -->
+				<div class="flex items-center gap-2">
+					<div class="relative min-w-0 flex-1">
 						<Input bind:value={qText} placeholder="Search bib or name" class="h-11 border-2 pr-12 text-base sm:h-12" aria-label="Search runners" autocomplete="off" autocapitalize="characters" enterkeyhint="search" />
 						{#if qText}<button type="button" aria-label="Clear search" class="absolute inset-y-0 right-0 w-11 text-2xl font-black" onclick={() => (qText = '')}>&#10005;</button>{/if}
 					</div>
-
-					{#if cats.length > 1}
-						<!-- every category by default; a filter for a marshal who only handles one -->
-						<div class="flex min-w-0 gap-2 overflow-x-auto" role="group" aria-label="Category filter">
-							<button type="button" aria-pressed={catFilter === null} onclick={() => (catFilter = null)} class="{chipCls} {catFilter === null ? 'bg-primary text-primary-foreground' : 'bg-card'}">All</button>
-							{#each cats as c (c.id)}
-								<button type="button" aria-pressed={catFilter === c.id} onclick={() => (catFilter = c.id)} class="{chipCls} {catFilter === c.id ? 'bg-primary text-primary-foreground' : 'bg-card'}">{c.name}</button>
-							{/each}
-						</div>
+					{#if catFilter !== null}
+						<button type="button" onclick={() => (catFilter = null)} class="{chipCls} h-11 bg-primary text-primary-foreground sm:h-12" aria-label="Show every category">{catById.get(catFilter)?.name ?? ''} &#10005;</button>
 					{/if}
 				</div>
+
+				{#if waitingNow.length}
+					<!-- who is queued right now, from any tab; tap one to jump to their card on Here -->
+					<div class="flex min-w-0 items-center gap-2 overflow-x-auto" role="status" aria-label="Waiting runners">
+						<span class="shrink-0 bg-checkpoint px-2 py-1.5 text-sm font-black whitespace-nowrap text-background uppercase">&#9208;&#xFE0E; Waiting {waitingNow.length}</span>
+						{#each waitingNow as w (w.p.bib)}
+							{@const ws = waitStage(w.since)}
+							<button type="button" onclick={() => showWaiting(w.p.bib)} class="h-9 shrink-0 border-2 px-2.5 text-sm font-black whitespace-nowrap uppercase touch-manipulation {ws.stage === 'counting' ? 'bg-checkpoint text-background' : 'bg-card'}" style="border-color:var(--checkpoint)">{w.p.bib} &middot; {ws.text}</button>
+						{/each}
+					</div>
+				{/if}
 			</div>
 
 			{#if showTip}
@@ -878,18 +933,6 @@
 				</div>
 			{/if}
 
-			{#each alerts as a (a.b.id)}
-				<div class="flex items-center justify-between gap-3 border-2 border-border p-3 {a.done ? 'bg-primary text-primary-foreground' : 'bg-start text-background'}" role="status">
-					<span class="font-display text-xl font-black uppercase sm:text-2xl">
-						{#if a.done}
-							&#10003; {a.cat} Batch {a.b.name} done &mdash; all {a.n} through {station.name}, last {clock(a.last ?? 0)}
-						{:else}
-							&#9679; {a.cat} Batch {a.b.name} is go &mdash; gun {clock(a.b.gun_ms ?? 0)} &middot; {hms(now - (a.b.gun_ms ?? now))}
-						{/if}
-					</span>
-					<button type="button" aria-label="Dismiss" class="h-10 px-3 text-2xl font-black" onclick={() => (announced = announced.filter((id) => id !== a.b.id))}>&#10005;</button>
-				</div>
-			{/each}
 
 			<!-- what this list is for, in one line -->
 			<p class="border-l-4 border-border pl-2.5 text-sm font-black uppercase sm:border-l-8 sm:pl-3 sm:text-lg">{searching ? `Search · ${rows.length} found` : tab.hint}</p>
@@ -906,8 +949,8 @@
 							<span class="text-xs font-bold uppercase text-muted-foreground sm:text-sm">{gun !== null ? `Go ${clock(gun)}` : 'Not started'} &middot; {t.done}/{t.total} done</span>
 						</h2>
 						<!-- 2 on a phone, 3 on a phone on its side or a small tablet, 4 on a laptop, 5 on a wide screen -->
-						<div class="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5">
-							{#each s.rows as p (p.bib)}{@render card(p, station)}{/each}
+						<div class="grid grid-cols-1 gap-1.5 md:grid-cols-2 xl:grid-cols-3">
+							{#each s.rows as p (p.bib)}{@render row(p, station)}{/each}
 						</div>
 					</section>
 				{/each}
@@ -925,10 +968,12 @@
 						role="tab"
 						aria-selected={on}
 						onclick={() => ((view = t.id), (qText = ''), scrollTo({ top: 0 }))}
-						class="flex min-h-16 min-w-0 flex-col items-center justify-center gap-0.5 border-r-2 border-border py-2 touch-manipulation last:border-r-0 short:min-h-12 short:flex-row short:gap-2 short:py-1 {on ? 'bg-primary text-primary-foreground' : t.id === 'incoming' && n ? 'bg-start text-background' : t.id === 'here' && n ? 'bg-checkpoint text-background' : 'bg-card'}"
+						class="flex min-h-16 min-w-0 flex-col items-center justify-center gap-0.5 border-r-2 border-border py-2 touch-manipulation last:border-r-0 short:min-h-12 short:flex-row short:gap-2 short:py-1 {on ? 'bg-primary text-primary-foreground' : t.id === 'incoming' && waitingNow.length ? 'bg-checkpoint text-background' : t.id === 'incoming' && n ? 'bg-start text-background' : 'bg-card'}"
 					>
 						<span class="max-w-full truncate text-[11px] font-bold uppercase sm:text-xs">{t.icon} {t.label}</span>
 						<span class="font-display text-2xl leading-none font-black sm:text-3xl">{n}</span>
+						<!-- waiting runners stay on Incoming until they are IN: it turns orange and says how many wait -->
+						{#if t.id === 'incoming' && waitingNow.length}<span class="max-w-full truncate text-[11px] font-black uppercase sm:text-xs">&#9208;&#xFE0E; {waitingNow.length} waiting</span>{/if}
 					</button>
 				{/each}
 			</div>
@@ -936,30 +981,6 @@
 	{/if}
 </main>
 
-<!-- a runner just arrived: straight IN, or WAIT because the station is full -->
-<Dialog.Root open={!!choose} onOpenChange={(o) => !o && (choose = null)}>
-	<Dialog.Content class="max-w-md">
-		{#if choose}
-			{@const p = choose}
-			<Dialog.Header>
-				<Dialog.Title class="font-display text-4xl leading-none font-black uppercase">{p.bib}</Dialog.Title>
-				<Dialog.Description class="text-base">{p.name}{p.members?.length ? ` · ${p.members.join(', ')}` : ''}</Dialog.Description>
-			</Dialog.Header>
-			<div class="grid grid-cols-2 gap-3">
-				<button type="button" class="flex min-h-28 flex-col items-center justify-center gap-1 border-4 border-border bg-card p-3 touch-manipulation active:scale-[0.97]" style="border-color:var(--checkpoint)" onclick={() => ((choose = null), commitTap(p, 'wait'))}>
-					<span class="font-display text-4xl leading-none font-black uppercase">&#9208;&#xFE0E; Wait</span>
-					<span class="text-sm font-bold uppercase text-muted-foreground">Station is full</span>
-				</button>
-				<button type="button" class="flex min-h-28 flex-col items-center justify-center gap-1 border-4 border-border bg-start p-3 text-background touch-manipulation active:scale-[0.97]" onclick={() => ((choose = null), commitTap(p, 'in'))}>
-					<span class="font-display text-4xl leading-none font-black uppercase">&#9654; In</span>
-					<span class="text-sm font-bold uppercase">Goes in now</span>
-				</button>
-			</div>
-			<p class="text-sm text-muted-foreground">WAIT locks the card {waitCfg.lockS} s, then {waitCfg.graceS} s of grace: tap IN before that ends and no wait counts.</p>
-			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={() => (choose = null)}>Cancel</Button>
-		{/if}
-	</Dialog.Content>
-</Dialog.Root>
 
 <!-- everything a marshal rarely needs, out of the way of the list -->
 <Dialog.Root bind:open={menuOpen}>
@@ -978,6 +999,18 @@
 		</div>
 		{#if iosBrowser}
 			<p class="border-2 border-border p-3 text-sm"><b class="uppercase">Full screen on iPhone/iPad:</b> tap Share <span aria-hidden="true">&#x2191;&#xFE0E;</span> &rarr; <b>Add to Home Screen</b>, then open <b>Marshal</b> from your Home Screen.</p>
+		{/if}
+		{#if cats.length > 1}
+			<!-- only for a marshal who handles one category; every category is the default -->
+			<div class="space-y-1.5">
+				<p class="text-sm font-bold uppercase">Show category</p>
+				<div class="flex flex-wrap gap-2" role="group" aria-label="Category filter">
+					<button type="button" aria-pressed={catFilter === null} onclick={() => ((catFilter = null), (menuOpen = false))} class="{chipCls} h-11 {catFilter === null ? 'bg-primary text-primary-foreground' : 'bg-card'}">All</button>
+					{#each cats as c (c.id)}
+						<button type="button" aria-pressed={catFilter === c.id} onclick={() => ((catFilter = c.id), (menuOpen = false))} class="{chipCls} h-11 {catFilter === c.id ? 'bg-primary text-primary-foreground' : 'bg-card'}">{c.name}</button>
+					{/each}
+				</div>
+			</div>
 		{/if}
 		<p class="text-sm text-muted-foreground">This phone: {deviceId}</p>
 	</Dialog.Content>
