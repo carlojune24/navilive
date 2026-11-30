@@ -131,11 +131,7 @@
 			</div>
 			<label class="flex items-start gap-3 text-lg">
 				<input type="checkbox" name="exclusive" bind:checked={exclusive} class="{check} mt-1" />
-				<span><b>Overall, Men and Women winners can't win any other prize.</b> Overall winners are skipped in Men, Women and Mixed; Overall, Men, Women and Mixed winners are skipped in age-group, youngest/oldest and custom prizes, which go to the next runner or team. For "Men overall + Women overall" only, untick Overall on the category. Off means every award is ranked on its own.</span>
-			</label>
-			<label class="flex items-start gap-3 text-lg">
-				<input type="checkbox" bind:checked={showSingle} class="{check} mt-1" />
-				<span><b>Show Men and Women awards even in a category with only one gender.</b> Normally they are hidden because they would repeat Overall.</span>
+				<span><b>Men Overall, Women Overall and Mixed Overall winners can't win any other prize.</b> Ticked: age-group, youngest/oldest and custom prizes go to the next runner or team. Unticked: they can also win their age group.</span>
 			</label>
 		</section>
 
@@ -151,10 +147,9 @@
 							<Input id="pl{cat.id}" type="number" min="1" max="10" bind:value={e.places} placeholder="Default ({places})" class="h-11 border-2" />
 						</div>
 						<div class="flex flex-wrap gap-x-6 gap-y-2 text-lg">
-							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.overall} class={check} />Overall</label>
-							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.men} class={check} />Men</label>
-							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.women} class={check} />Women</label>
-							<label class="flex items-center gap-2" title="Teams (duo, relay) with both men and women"><input type="checkbox" bind:checked={e.mixed} class={check} />Mixed</label>
+							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.men} class={check} />Men Overall</label>
+							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.women} class={check} />Women Overall</label>
+							<label class="flex items-center gap-2" title="Teams (duo, relay) with both men and women"><input type="checkbox" bind:checked={e.mixed} class={check} />Mixed Overall</label>
 							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.youngest} class={check} />Youngest finisher</label>
 							<label class="flex items-center gap-2"><input type="checkbox" bind:checked={e.oldest} class={check} />Oldest finisher</label>
 						</div>

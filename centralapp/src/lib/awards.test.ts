@@ -18,7 +18,11 @@ const mk = (bib: string, time: number, gender: string, age: number | null, extra
 const field = [mk('1', 100, 'M', 25), mk('2', 110, 'F', 25), mk('3', 120, 'M', 35), mk('4', 130, 'F', 35), mk('5', 140, 'M', 35), mk('6', 150, 'F', 28)];
 const bibs = (a: ReturnType<typeof buildAwards>, key: string) => a.find((x) => x.key === key)?.winners.map((w) => w.bib);
 const def = { places: 3, brackets: '18-29,30-39', exclusive: false };
-const opts = (cfg: Partial<AwardConfig> = {}, d = def): CategoryOptions => resolveOptions(d, { ...DEFAULT_CONFIG, ...cfg }, 7);
+// the engine still supports an Overall podium and non-exclusive awards; events always get the fixed rule from resolveOptions (tested below)
+const opts = (cfg: Partial<AwardConfig> = {}, d = def): CategoryOptions => {
+	const c = { ...DEFAULT_CONFIG, ...cfg };
+	return { ...resolveOptions(d, c, 7), overall: c.categories['7']?.overall ?? true, exclusive: d.exclusive };
+};
 const withCat = (c: AwardConfig['categories'][string]): AwardConfig => ({ ...DEFAULT_CONFIG, categories: { '7': c } });
 
 describe('parseBrackets', () => {
@@ -42,7 +46,7 @@ describe('standard awards (nothing configured = today)', () => {
 	it('a single-gender category has no separate gender award, unless asked for', () => {
 		const women = [mk('1', 100, 'F', 25), mk('2', 110, 'F', 26)];
 		expect(buildAwards(women, opts()).map((x) => x.name)).toEqual(['Overall', 'Women 18-29']);
-		expect(buildAwards(women, opts({ showSingleGender: true })).map((x) => x.name)).toEqual(['Overall', 'Women', 'Women 18-29']);
+		expect(buildAwards(women, opts({ showSingleGender: true })).map((x) => x.name)).toEqual(['Overall', 'Women Overall', 'Women 18-29']);
 	});
 	it('no gender data: age groups are plain brackets; a runner without age gets no age award', () => {
 		expect(buildAwards([mk('1', 100, '', 25), mk('2', 110, '', null)], opts()).map((x) => x.name)).toEqual(['Overall', '18-29']);
@@ -74,7 +78,7 @@ describe('standard awards (nothing configured = today)', () => {
 	});
 	it('no Overall: a single-gender category still gets its Women award', () => {
 		const women = [mk('1', 100, 'F', 25), mk('2', 110, 'F', 26)];
-		expect(buildAwards(women, opts(withCat({ overall: false }))).map((x) => x.name)).toEqual(['Women', 'Women 18-29']);
+		expect(buildAwards(women, opts(withCat({ overall: false }))).map((x) => x.name)).toEqual(['Women Overall', 'Women 18-29']);
 	});
 	it('fewer finishers than places gives fewer winners; none gives no awards', () => {
 		expect(bibs(buildAwards([mk('1', 100, 'M', 25)], opts()), 'overall')).toEqual(['1']);
@@ -94,7 +98,7 @@ describe('per-category choices', () => {
 	it('age groups off removes them all; own brackets replace the defaults', () => {
 		expect(buildAwards(field, opts({ categories: withCat({ ageGroups: false }).categories })).map((x) => x.key)).toEqual(['overall', 'M', 'F']);
 		const a = buildAwards(field, opts({ categories: withCat({ brackets: [{ min: 30, max: null, men: true, women: false }] }).categories }));
-		expect(a.map((x) => x.name)).toEqual(['Overall', 'Men', 'Women', 'Men 30+']);
+		expect(a.map((x) => x.name)).toEqual(['Overall', 'Men Overall', 'Women Overall', 'Men 30+']);
 		expect(bibs(a, 'M:30+')).toEqual(['3', '5']);
 	});
 	it('a bracket can award everyone regardless of gender', () => {
@@ -151,9 +155,22 @@ describe('parseConfig', () => {
 });
 
 describe('resolveOptions', () => {
+	it('never an Overall podium; the tick box decides if Men/Women/Mixed Overall winners can also win age groups', () => {
+		const cfg = withCat({ overall: true, places: 1 });
+		const on = buildAwards(field, resolveOptions({ ...def, exclusive: true }, cfg, 7));
+		expect(on.map((x) => x.key)).not.toContain('overall');
+		expect(bibs(on, 'M')).toEqual(['1']);
+		expect(bibs(on, 'F')).toEqual(['2']);
+		expect(bibs(on, 'F:18-29')).toEqual(['6']); // 2 won Women Overall
+		expect(bibs(on, 'M:18-29')).toBeUndefined(); // 1 won Men Overall and was the only man 18-29
+		const off = buildAwards(field, resolveOptions({ ...def, exclusive: false }, cfg, 7));
+		expect(off.map((x) => x.key)).not.toContain('overall');
+		expect(bibs(off, 'F:18-29')).toEqual(['2']);
+		expect(bibs(off, 'M:18-29')).toEqual(['1']);
+	});
 	it('uses the event defaults when a category has no settings', () => {
 		const o = resolveOptions({ places: 4, brackets: DEFAULT_BRACKETS, exclusive: true }, DEFAULT_CONFIG, 1);
-		expect(o).toMatchObject({ places: 4, overall: true, men: true, women: true, exclusive: true, youngest: false });
+		expect(o).toMatchObject({ places: 4, overall: false, men: true, women: true, exclusive: true, youngest: false });
 		expect(o.groups.map((g) => g.label)).toEqual(['18-29', '30-39', '40-49', '50-59', '60+']);
 	});
 });
@@ -172,7 +189,7 @@ describe('mixed teams', () => {
 		const teams = [mk('D1', 100, 'X', null), mk('D2', 110, 'M', null), mk('D3', 120, 'X', null), mk('D4', 130, 'F', null)];
 		const a = buildAwards(teams, opts());
 		expect(bibs(a, 'X')).toEqual(['D1', 'D3']);
-		expect(a.find((x) => x.key === 'X')?.name).toBe('Mixed');
+		expect(a.find((x) => x.key === 'X')?.name).toBe('Mixed Overall');
 		expect(bibs(a, 'M')).toEqual(['D2']);
 		expect(bibs(buildAwards(teams, opts(withCat({ mixed: false }))), 'X')).toBeUndefined();
 	});

@@ -82,7 +82,7 @@ export function resolveOptions(def: EventAwardDefaults, cfg: AwardConfig, catId:
 	const brackets = c.ageGroups === false ? [] : (c.brackets ?? defaults);
 	return {
 		places: c.places ?? def.places,
-		overall: c.overall ?? true,
+		overall: false, // no Overall podium: only Men/Women/Mixed Overall
 		men: c.men ?? true,
 		women: c.women ?? true,
 		mixed: c.mixed ?? true,

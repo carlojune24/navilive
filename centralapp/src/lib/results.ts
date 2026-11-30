@@ -101,7 +101,7 @@ export function buildAwards(rows: Row[], o: CategoryOptions): Award[] {
 	const out: Award[] = [];
 
 	if (o.overall && rows.length) out.push({ key: 'overall', name: 'Overall', winners: top(rows) });
-	for (const [g, label, on] of [['M', 'Men', o.men], ['F', 'Women', o.women], ['X', 'Mixed', o.mixed]] as const) {
+	for (const [g, label, on] of [['M', 'Men Overall', o.men], ['F', 'Women Overall', o.women], ['X', 'Mixed Overall', o.mixed]] as const) {
 		if (!on) continue;
 		const list = rows.filter((r) => r.gender === g);
 		// a single-gender category would just repeat Overall, unless the organizer wants it shown anyway or there is no Overall
