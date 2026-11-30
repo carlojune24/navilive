@@ -42,3 +42,12 @@ describe('sourceLabel', () => {
 		expect([null, 'rfid', 'marshal', 'station_manual', 'admin_manual', 'override', 'weird'].map(sourceLabel)).toEqual(['', 'RFID', 'Marshal tap', 'Station tap', 'Admin entry', 'Override', 'weird']);
 	});
 });
+
+describe('marshal OUT taps', () => {
+	it('an IN and an OUT at one station is no duplicate, and the IN counts', () => {
+		const t = buildTrail([1], [r(1, 1, 10_000, { source: 'marshal' }), r(2, 1, 9_000, { source: 'marshal', out: true })]);
+		expect(t.flags).not.toContain('duplicate');
+		expect(t.slots[0].counted?.id).toBe(1);
+		expect(t.slots[0].reads).toHaveLength(2);
+	});
+});

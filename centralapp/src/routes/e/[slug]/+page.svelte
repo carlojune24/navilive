@@ -560,7 +560,7 @@
 						</button>
 						{#if open.has(key)}
 							<p class="px-4 pb-3 text-xl md:pl-[10.5rem]">
-								{#each r.splits as sp}<span class="mr-6 font-bold uppercase">{sp.station} <span class="font-normal">{fmt(sp.elapsed)}</span></span>{:else}<span class="text-muted-foreground">No checkpoint splits.</span>{/each}
+								{#each r.splits as sp}<span class="mr-6 font-bold uppercase">{sp.station} <span class="font-normal">{fmt(sp.elapsed)}{#if sp.dwell !== undefined} · {fmt(sp.dwell)} at CP{/if}</span></span>{:else}<span class="text-muted-foreground">No checkpoint splits.</span>{/each}
 							</p>
 						{/if}
 					</li>

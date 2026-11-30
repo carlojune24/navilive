@@ -19,15 +19,15 @@ export const GET = async ({ params, url }) => {
 		const [ev] = await q<{ id: number }>('select id from events where slug=$1', [params.slug]);
 		if (!ev) error(404, 'Event not found');
 		const reads = await q(
-			`select r.read_at_ms, s.name as station, coalesce(r.bib, p.bib) as bib, p.name, r.tag, r.device_id, r.source, r.voided
+			`select r.read_at_ms, s.name as station, coalesce(r.bib, p.bib) as bib, p.name, r.tag, r.device_id, r.source, r.is_out, r.voided
 			 from reads r left join stations s on s.id=r.station_id
 			 left join participants p on ${MATCH}
 			 where r.event_id=$1 order by r.read_at_ms, r.id`,
 			[ev.id]
 		);
 		rows = [
-			['time_iso', 'time_ms', 'station', 'bib', 'name', 'tag', 'device', 'source', 'voided'],
-			...reads.map((r) => [new Date(r.read_at_ms).toISOString(), r.read_at_ms, r.station, r.bib, r.name, r.tag, r.device_id, SOURCE_LABEL[r.source as keyof typeof SOURCE_LABEL] ?? r.source, r.voided ? 'yes' : ''])
+			['time_iso', 'time_ms', 'station', 'bib', 'name', 'tag', 'device', 'source', 'in_out', 'voided'],
+			...reads.map((r) => [new Date(r.read_at_ms).toISOString(), r.read_at_ms, r.station, r.bib, r.name, r.tag, r.device_id, SOURCE_LABEL[r.source as keyof typeof SOURCE_LABEL] ?? r.source, r.is_out ? 'out' : 'in', r.voided ? 'yes' : ''])
 		];
 		name = 'reads';
 	} else if (kind === 'trail') {
@@ -81,7 +81,7 @@ export const GET = async ({ params, url }) => {
 		const { cfg } = parseConfig(ev?.award_config);
 		const splitCols: string[] = [];
 		for (const c of res.categories) for (const r of c.rows) for (const s of r.splits) if (!splitCols.includes(s.station)) splitCols.push(s.station);
-		rows = [['category', 'rank', 'bib', 'name', 'gender', 'age', 'gender_rank', 'age_group', 'age_group_rank', 'time', 'time_ms', 'start_iso', 'start_basis', 'finish_time_iso', 'penalty_min', ...splitCols.map((s) => `split_${s}`)]];
+		rows = [['category', 'rank', 'bib', 'name', 'gender', 'age', 'gender_rank', 'age_group', 'age_group_rank', 'time', 'time_ms', 'start_iso', 'start_basis', 'finish_time_iso', 'penalty_min', ...splitCols.flatMap((s) => [`split_${s}`, `at_cp_${s}`])]];
 		for (const c of res.categories) {
 			// rank within the runner's own gender and age group (rows are already in finishing order); brackets are this category's own
 			const brackets = resolveOptions(defaults, cfg, c.id).groups;
@@ -98,7 +98,8 @@ export const GET = async ({ params, url }) => {
 						mode === 'own' ? 'own start read' : c.gunManual ? 'gun (Start pressed on live board)' : 'gun (first Start read)',
 						new Date(r.finishAt!).toISOString(),
 						r.penalty ? Math.round((r.penalty / 60000) * 100) / 100 : '',
-					...splitCols.map((s) => { const x = r.splits.find((p) => p.station === s); return x ? fmt(x.elapsed) : ''; })
+					// at_cp: from the marshal's IN tap to the OUT tap at that checkpoint
+					...splitCols.flatMap((s) => { const x = r.splits.find((p) => p.station === s); return [x ? fmt(x.elapsed) : '', x?.dwell !== undefined ? fmt(x.dwell) : '']; })
 				]);
 			}
 		}

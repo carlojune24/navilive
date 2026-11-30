@@ -239,3 +239,20 @@ describe('readGuns (clock nobody started)', () => {
 		expect(c.readGuns).toEqual({});
 	});
 });
+
+describe('marshal OUT taps', () => {
+	// 101 is IN at Half at 301000 and OUT 200 s later; an OUT never moves a time
+	const withOut: R[] = [...rs, { pid: 1, station_id: 2, read_at_ms: 501000, out: true }, { pid: 1, station_id: 3, read_at_ms: 700000, out: true }];
+	it('leaves times and splits as they were, and adds the time spent at the checkpoint', () => {
+		const [before] = computeResults(cats, ps, st, rs, 'gun');
+		const [c] = computeResults(cats, ps, st, withOut, 'gun');
+		expect(c.rows.map((r) => [r.bib, r.time, r.finishAt])).toEqual(before.rows.map((r) => [r.bib, r.time, r.finishAt]));
+		expect(c.rows[0].splits).toEqual([{ station: 'Half', elapsed: 300000, dwell: 200000 }]);
+		expect(c.progress.find((p) => p.bib === '101')?.dwell).toEqual([null, 200000, null]);
+	});
+	it('an OUT with no IN is no split and no read', () => {
+		const [c] = computeResults(cats, ps, st, [...rs, { pid: 2, station_id: 2, read_at_ms: 400000, out: true }], 'gun');
+		expect(c.rows.find((r) => r.bib === '102')?.splits).toEqual([]);
+		expect(c.progress.find((p) => p.bib === '102')?.at[1]).toBeNull();
+	});
+});

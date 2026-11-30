@@ -43,7 +43,7 @@ async function compute(slug: string, mode: Mode, opts: { includeHiddenAwards?: b
 		q('select id, name, kind, ord from stations where event_id=$1', [ev.id]),
 		// a read belongs to the participant whose bib it carries, else whose tag matches
 		q(
-			`select p.id as pid, r.station_id, r.read_at_ms, r.device_id, r.source from reads r
+			`select p.id as pid, r.station_id, r.read_at_ms, r.device_id, r.source, r.is_out as out from reads r
 			 join participants p on ${MATCH}
 			 where r.event_id=$1 and not r.voided and r.station_id is not null`,
 			[ev.id]
@@ -108,6 +108,12 @@ function start() {
 		}
 	};
 	connect();
+}
+
+/** Moves on every change notification (and on a reconnect): a cached payload from an older version is stale. */
+export function changeVersion() {
+	start();
+	return version;
 }
 
 export function subscribe(f: (eventId: number) => void) {

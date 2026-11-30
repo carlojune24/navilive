@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { applyLocal, batchState, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
+import { applyLocal, batchState, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, stampShift, marshalBeat, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
 import { defaultCourse } from './progress';
+import { parseHeartbeat } from './heartbeat';
 
 const course = [1, 2, 3]; // Start, CP1, Finish
 const p = (bib: string, batch_id: number | null = 7): Person => ({ bib, name: `R${bib}`, tag: '', category_id: 10, batch_id });
@@ -179,5 +180,39 @@ describe('finish added before a checkpoint (ord: Start, Finish, CP1)', () => {
 	it('a runner only read at the start is incoming at the checkpoint, and one read at the checkpoint is incoming at the finish', () => {
 		expect(runnerState('102', seenBy([{ bib: '102', station_id: 1, at: 1 }]), 3, c)).toBe('incoming');
 		expect(runnerState('103', seenBy([{ bib: '103', station_id: 3, at: 5 }]), 2, c)).toBe('incoming');
+	});
+});
+
+describe('stampShift', () => {
+	it('a prompt single tap gets the server time, as stampFor gives', () => expect(100_000 + stampShift([100_000], 101_500)).toBe(101_500));
+	it('an IN and an OUT sent together keep their spacing', () => {
+		const shift = stampShift([100_000, 106_000], 107_000);
+		expect([100_000 + shift, 106_000 + shift]).toEqual([101_000, 107_000]);
+	});
+	it('a batch that waited offline keeps the phone times', () => expect(stampShift([100_000, 106_000], 500_000)).toBe(0));
+	it('nothing to stamp', () => expect(stampShift([], 1)).toBe(0));
+});
+
+describe('IN and OUT overlays', () => {
+	it('applyLocal on the IN taps and on the OUT taps keeps them apart', () => {
+		const taps = [
+			{ bib: '101', station: 'CP1', read_at_ms: 1000, voided: false, out: false },
+			{ bib: '101', station: 'CP1', read_at_ms: 9000, voided: false, out: true }
+		];
+		const ins = applyLocal(seenBy([]), taps.filter((t) => !t.out), 2, 'CP1');
+		const outs = applyLocal(seenBy([]), taps.filter((t) => t.out), 2, 'CP1');
+		expect(ins.get('101')?.get(2)).toBe(1000);
+		expect(outs.get('101')?.get(2)).toBe(9000);
+	});
+});
+
+describe('marshalBeat', () => {
+	it('is a heartbeat the server accepts, with the phone, its station and what it still has to send', () => {
+		const b = parseHeartbeat(marshalBeat({ deviceId: 'M-1a2b', name: 'Ana Cruz', station: { name: 'CP1', kind: 'checkpoint' }, pending: 3, lastTapMs: 1_700_000_000_000, nowMs: 1_700_000_001_000 }));
+		expect(b).toMatchObject({ laptopId: 'M-1a2b', laptopName: 'Ana Cruz', appVersion: 'marshal', pending: 3 });
+		expect(b?.stations).toEqual([expect.objectContaining({ name: 'CP1', pending: 3, lastReadMs: 1_700_000_000_000 })]);
+	});
+	it('before a station is picked it reports no station', () => {
+		expect(parseHeartbeat(marshalBeat({ deviceId: 'M-1', name: 'Ana Cruz', station: null, pending: 0, lastTapMs: null, nowMs: 1 }))?.stations).toEqual([]);
 	});
 });

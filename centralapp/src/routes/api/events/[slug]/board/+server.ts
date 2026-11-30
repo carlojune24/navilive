@@ -1,6 +1,11 @@
 import { json } from '@sveltejs/kit';
 import { q } from '$lib/server/db';
+import { changeVersion } from '$lib/server/live';
 import { authEvent } from '$lib/server/station';
+
+// Every marshal phone refetches on the same ping: one computation serves them all (the loadResults pattern).
+// Any change notification makes the next request compute afresh; 1.5 s is the most a payload is ever reused.
+const shared = new Map<number, { version: number; at: number; p: ReturnType<typeof compute> }>();
 
 /**
  * Everything the marshal tagging page needs, in one trip. The page keeps no other server state: it polls
@@ -8,20 +13,39 @@ import { authEvent } from '$lib/server/station';
  */
 export const GET = async ({ params, request }) => {
 	const e = await authEvent(params.slug, request);
+	const version = changeVersion();
+	let hit = shared.get(e.id);
+	if (!hit || hit.version !== version || Date.now() - hit.at >= 1500) {
+		const p = compute(e.id);
+		shared.set(e.id, (hit = { version, at: Date.now(), p }));
+		p.catch(() => shared.delete(e.id));
+	}
+	// per request: each phone sets its clock offset from it
+	return json({ ...(await hit.p), serverMs: Date.now() });
+};
+
+async function compute(eventId: number) {
 	const [stations, categories, batches, participants, tagged, courses] = await Promise.all([
-		q('select id, name, kind, ord from stations where event_id=$1 order by ord, id', [e.id]),
-		q('select id, name, gun_ms::float8 as gun_ms from categories where event_id=$1 and archived_at is null order by name', [e.id]),
-		q('select b.id, b.name, b.category_id, b.gun_ms::float8 as gun_ms from batches b join categories c on c.id=b.category_id where c.event_id=$1 order by (case when b.name ~ \'^[0-9]{1,9}$\' then b.name::int end), b.name, b.id', [e.id]),
-		q('select bib, name, tag, category_id, batch_id from participants where event_id=$1 order by bib', [e.id]),
-		// one row per bib per station: drives both "already tagged here" and the incoming/missed badges
+		q('select id, name, kind, ord from stations where event_id=$1 order by ord, id', [eventId]),
+		q('select id, name, gun_ms::float8 as gun_ms from categories where event_id=$1 and archived_at is null order by name', [eventId]),
+		q('select b.id, b.name, b.category_id, b.gun_ms::float8 as gun_ms from batches b join categories c on c.id=b.category_id where c.event_id=$1 order by (case when b.name ~ \'^[0-9]{1,9}$\' then b.name::int end), b.name, b.id', [eventId]),
+		// members: a team's runners (duo, relay), shown on the marshal's card
 		q(
-			`select r.bib, r.station_id, min(r.read_at_ms)::float8 as at from reads r
+			`select p.bib, p.name, p.tag, p.category_id, p.batch_id,
+			 (select coalesce(json_agg(tm.name order by tm.leg, tm.id), '[]'::json) from team_members tm where tm.participant_id=p.id) as members
+			 from participants p where p.event_id=$1 order by p.bib`,
+			[eventId]
+		),
+		// one row per bib per station: drives both "already tagged here" and the incoming/missed badges.
+		// at = first IN (any read that is not a marshal OUT), out_at = first OUT; either can be null
+		q(
+			`select r.bib, r.station_id, (min(r.read_at_ms) filter (where not r.is_out))::float8 as at, (min(r.read_at_ms) filter (where r.is_out))::float8 as out_at from reads r
 			 where r.event_id=$1 and not r.voided and r.station_id is not null and r.bib is not null
 			 group by r.bib, r.station_id`,
-			[e.id]
+			[eventId]
 		),
 		// a category that skips a station: without this the marshal there flags its runners as missed
-		q('select cc.category_id, cc.station_id from category_courses cc join categories c on c.id=cc.category_id where c.event_id=$1 order by cc.category_id, cc.ord', [e.id])
+		q('select cc.category_id, cc.station_id from category_courses cc join categories c on c.id=cc.category_id where c.event_id=$1 order by cc.category_id, cc.ord', [eventId])
 	]);
-	return json({ serverMs: Date.now(), stations, categories, batches, participants, tagged, courses });
-};
+	return { stations, categories, batches, participants, tagged, courses };
+}

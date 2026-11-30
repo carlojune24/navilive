@@ -22,8 +22,9 @@ export type P = {
 	members?: { id: number; name: string; gender?: string; age?: number | null }[]; // relay/duo: the runners of this team
 };
 export type S = { id: number; name: string; kind: string; ord: number };
-export type R = { pid: number; station_id: number; read_at_ms: number; device_id?: string; source?: string };
-export type Split = { station: string; elapsed: number };
+// out: a marshal OUT tap (the runner checked out of the station). Timing never uses it; it only gives the time spent there
+export type R = { pid: number; station_id: number; read_at_ms: number; device_id?: string; source?: string; out?: boolean };
+export type Split = { station: string; elapsed: number; dwell?: number }; // dwell: ms from IN to OUT at that checkpoint
 export type Row = {
 	rank: number | null;
 	bib: string;
@@ -163,8 +164,12 @@ export function computeResults(
 	batches: { id: number; gun_ms: number | null }[] = []
 ): Cat[] {
 	const kind = new Map(stations.map((s) => [s.id, s]));
-	const byP = new Map<number, R[]>();
-	for (const r of reads) (byP.get(r.pid) ?? byP.set(r.pid, []).get(r.pid)!).push(r);
+	const byP = new Map<number, R[]>(); // every read but the OUTs: all the timing below works on these
+	const outP = new Map<number, R[]>();
+	for (const r of reads) {
+		const m = r.out ? outP : byP;
+		(m.get(r.pid) ?? m.set(r.pid, []).get(r.pid)!).push(r);
+	}
 
 	const firstStart = (pid: number) => {
 		const t = (byP.get(pid) ?? []).filter((r) => kind.get(r.station_id)?.kind === 'start').map((r) => r.read_at_ms);
@@ -192,7 +197,7 @@ export function computeResults(
 			const members = ps.filter((p) => (p.category_id ?? 0) === cat.id);
 			const course = resolveCourse(stations, courseFor(cat.id));
 			const inCourse = new Set(course.map((s) => s.id));
-			const track = new Map<string, Pick<Person, 'start' | 'first' | 'by' | 'src'>>(); // per runner, for the progress view
+			const track = new Map<string, Pick<Person, 'start' | 'first' | 'by' | 'src' | 'dwell'>>(); // per runner, for the progress view
 			let noStart = 0;
 			let badStart = 0;
 			const crossed = new Set<string>(); // has a finish read (or override), whatever the start says
@@ -235,14 +240,20 @@ export function computeResults(
 							by.set(id, 'Override');
 							src.set(id, 'override');
 						}
-				track.set(p.bib, { start, first, by, src });
+				// time spent at a checkpoint: its first OUT after the IN that counts there
+				const dwell = new Map<number, number>();
+				for (const r of outP.get(p.id) ?? []) {
+					const at = first.get(r.station_id);
+					if (at !== undefined && r.read_at_ms >= at && kind.get(r.station_id)?.kind === 'checkpoint') dwell.set(r.station_id, Math.min(dwell.get(r.station_id) ?? Infinity, r.read_at_ms - at));
+				}
+				track.set(p.bib, { start, first, by, src, dwell });
 				const seen = new Map<number, number>();
 				for (const r of all)
 					if (start !== null && r.read_at_ms > start && kind.get(r.station_id)?.kind === 'checkpoint' && inCourse.has(r.station_id)) seen.set(r.station_id, Math.min(seen.get(r.station_id) ?? Infinity, r.read_at_ms));
 				const splits = [...seen]
-					.map(([id, at]) => ({ station: kind.get(id)!.name, ord: kind.get(id)!.ord, elapsed: at - start! }))
+					.map(([id, at]) => ({ station: kind.get(id)!.name, ord: kind.get(id)!.ord, elapsed: at - start!, dwell: at === first.get(id) ? dwell.get(id) : undefined }))
 					.sort((a, b) => a.ord - b.ord)
-					.map(({ station, elapsed }) => ({ station, elapsed }));
+					.map(({ station, elapsed, dwell }) => ({ station, elapsed, ...(dwell !== undefined ? { dwell } : {}) }));
 				return {
 					rank: null,
 					bib: p.bib,
@@ -269,7 +280,7 @@ export function computeResults(
 			const timeOf = new Map(done.map((r) => [r.bib, r.time]));
 			const progress = buildProgress(
 				course,
-				members.map((p) => ({ bib: p.bib, name: p.name, start: track.get(p.bib)!.start, first: track.get(p.bib)!.first, by: track.get(p.bib)!.by, src: track.get(p.bib)!.src, finished: rankOf.has(p.bib) || crossed.has(p.bib), rank: rankOf.get(p.bib) ?? null, time: timeOf.get(p.bib) ?? null, division: divisionOf(p), penalty: Math.max(0, Number(p.penaltyMs) || 0) }))
+				members.map((p) => ({ bib: p.bib, name: p.name, start: track.get(p.bib)!.start, first: track.get(p.bib)!.first, by: track.get(p.bib)!.by, src: track.get(p.bib)!.src, dwell: track.get(p.bib)!.dwell, finished: rankOf.has(p.bib) || crossed.has(p.bib), rank: rankOf.get(p.bib) ?? null, time: timeOf.get(p.bib) ?? null, division: divisionOf(p), penalty: Math.max(0, Number(p.penaltyMs) || 0) }))
 			);
 			return { id: cat.id, name: cat.name, rows: done, started, total: members.length, awards: buildAwards(done, o), places: o.places, course, progress, noStart, badStart, gunMs: gun.get(`c${cat.id}`) ?? null, gunManual: manual.has(`c${cat.id}`), rankBy: (rankBy === 'chip' || rankBy === 'finish' ? rankBy : 'elapsed') as 'elapsed' | 'chip' | 'finish', underway: members.some((p) => (byP.get(p.id) ?? []).some((r) => kind.get(r.station_id)?.kind !== 'start')), readGuns: Object.fromEntries([...new Set(members.map(groupOf))].filter((g) => !manual.has(g) && gun.has(g)).map((g) => [g, gun.get(g)!])) };
 		})

@@ -6,7 +6,7 @@
  */
 
 export type Tag = { bib: string; station_id: number; at: number };
-export type Person = { bib: string; name: string; tag: string; category_id: number | null; batch_id: number | null };
+export type Person = { bib: string; name: string; tag: string; category_id: number | null; batch_id: number | null; members?: string[] }; // members: a team's runners
 export type Batch = { id: number; name: string; category_id: number; gun_ms: number | null };
 
 export type RunnerState =
@@ -127,3 +127,30 @@ export function lastThrough(members: Person[], seen: Map<string, Map<number, num
  * marshals on slow links see their taps keep the phone time.
  */
 export const stampFor = (clientMs: number, serverNow: number) => (serverNow - clientMs <= 30_000 && clientMs - serverNow <= 60_000 ? serverNow : clientMs);
+
+/**
+ * One shift for a whole marshal upload: the newest tap is stamped as `stampFor` would, and every other tap in the
+ * batch moves by the same amount. Stamping each read separately gave an offline queue (IN, then OUT 6 s later) the
+ * same server time for both, which collides on the reads identity key and loses the time spent at the station.
+ */
+export function stampShift(clientMs: number[], serverNow: number) {
+	if (!clientMs.length) return 0;
+	const newest = Math.max(...clientMs);
+	return stampFor(newest, serverNow) - newest;
+}
+
+/**
+ * The "I am alive" message a marshal phone sends, in the station laptops' heartbeat format, so the admin monitor
+ * lists each phone (who, which station, taps still waiting to send, clock offset) with no new endpoint.
+ */
+export function marshalBeat(o: { deviceId: string; name: string; station: { name: string; kind: string } | null; pending: number; lastTapMs: number | null; nowMs: number }) {
+	return {
+		laptop_id: o.deviceId,
+		laptop_name: o.name || 'Marshal phone',
+		app_version: 'marshal',
+		now_ms: o.nowMs,
+		pending: o.pending,
+		last_error: '',
+		stations: o.station ? [{ name: o.station.name, kind: o.station.kind, readers_total: 0, readers_online: 0, last_read_ms: o.lastTapMs, pending: o.pending }] : []
+	};
+}

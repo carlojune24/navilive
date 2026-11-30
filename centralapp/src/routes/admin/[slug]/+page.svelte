@@ -250,6 +250,9 @@
 
 	// what the page loaded, unless a live push has something newer
 	const laptops = $derived(monitor.laptops ?? data.laptops);
+	// marshal phones send the same heartbeat as the laptops (app_version 'marshal'); the Station data tab lists them apart
+	const marshalPhones = $derived(laptops.filter((l: any) => l.app_version === 'marshal'));
+	const stationLaptops = $derived(laptops.filter((l: any) => l.app_version !== 'marshal'));
 	const sd = $derived(monitor.stationData ?? data.stationData);
 	$effect(() => {
 		data; // a reload (after any form) replaces the live snapshot so nothing stale lingers
@@ -1562,7 +1565,7 @@
 								<Table.Cell>{r.station ?? '—'}</Table.Cell>
 								<Table.Cell class="font-display text-2xl font-black">{r.bib ?? '?'}</Table.Cell>
 								<Table.Cell>{r.name || (r.bib ? '—' : r.tag)}</Table.Cell>
-								<Table.Cell><b class={r.source === 'rfid' ? 'text-muted-foreground' : ''}>{sourceLabel(r.source)}</b>{#if r.device_id && !['MANUAL', 'MANUAL-CENTRAL'].includes(r.device_id)}<span class="block text-xs text-muted-foreground">{r.device_id}</span>{/if}</Table.Cell>
+								<Table.Cell><b class={r.source === 'rfid' ? 'text-muted-foreground' : ''}>{sourceLabel(r.source)}</b>{#if r.is_out}<b class="ml-1 border-2 border-border px-1" title="The marshal's second tap: the runner checked out of this station">OUT</b>{/if}{#if r.device_id && !['MANUAL', 'MANUAL-CENTRAL'].includes(r.device_id)}<span class="block text-xs text-muted-foreground">{r.device_id}</span>{/if}</Table.Cell>
 								<Table.Cell class="text-right">
 									<form method="POST" action="?tab={tab}&/voidRead" use:enhance class="inline">
 										<input type="hidden" name="id" value={r.id} />
@@ -1597,12 +1600,32 @@
 		<!-- STATION DATA: what each station has sent -->
 		{#if tab === 'data'}
 		<div class="space-y-4">
+			{#if marshalPhones.length}
+				<section class="space-y-3 border-2 border-border bg-card p-4" aria-label="Marshal phones">
+					<h2 class="font-display text-3xl font-black uppercase">Marshal phones</h2>
+					<div class="divide-y-2 divide-border/20 border-2 border-border/40">
+						{#each marshalPhones as l (l.laptop_id)}
+							{@const st = linkState(l.last_seen_ms, now)}
+							{@const at = l.payload.stations?.[0]}
+							<div class="flex flex-wrap items-center gap-x-4 gap-y-1 px-3 py-2">
+								<span class="inline-flex items-center border-2 border-border px-2 py-0.5 font-bold uppercase {st === 'late' ? 'text-black' : 'text-white'}" style="background:{linkColor(st)}">{linkWords[st]}</span>
+								<b class="text-xl uppercase">{l.laptop_name}</b>
+								<span class="font-bold uppercase">{at?.name ?? 'No station picked'}</span>
+								<span class={l.payload.pending ? 'font-bold text-destructive' : 'text-muted-foreground'}>{l.payload.pending ?? 0} waiting to send</span>
+								<span class="text-muted-foreground">last tap {ago(at?.lastReadMs ?? null, now)} &middot; last heartbeat {ago(l.last_seen_ms, now)}</span>
+								{#if clockWarning(l.clock_skew_ms)}<span class="font-bold text-destructive">Clock off by {(Math.abs(Number(l.clock_skew_ms)) / 1000).toFixed(1)} s</span>{/if}
+							</div>
+						{/each}
+					</div>
+					<p class="text-sm text-muted-foreground">Each marshal page checks in every 10 seconds. Offline with taps waiting = that phone lost signal; its taps are saved on it and send when it reconnects.</p>
+				</section>
+			{/if}
 			<section class="space-y-3 border-2 border-border bg-card p-4" aria-label="Station laptops">
 				<div class="flex flex-wrap items-center justify-between gap-2">
 					<h2 class="font-display text-3xl font-black uppercase">Station laptops</h2>
 					<span class="flex items-center gap-2 font-bold uppercase" role="status"><span class="inline-block size-4 border-2 border-border" style="background:{monitor.connected ? 'var(--start)' : 'var(--finish)'}"></span>{monitor.connected ? 'Live: updates as they arrive' : 'Reconnecting…'}</span>
 				</div>
-				{#each laptops as l (l.laptop_id)}
+				{#each stationLaptops as l (l.laptop_id)}
 					{@const st = linkState(l.last_seen_ms, now)}
 					<div class="border-2 border-border/40">
 						<div class="flex flex-wrap items-center gap-3 px-3 py-2">

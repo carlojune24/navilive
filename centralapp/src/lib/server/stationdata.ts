@@ -19,8 +19,8 @@ export async function stationOverview(eventId: number) {
 	const [stations, devices, unknown] = await Promise.all([
 		q(
 			`select s.id, s.name, s.kind,
-			        count(r.id)::int as total,
-			        count(r.id) filter (where r.voided)::int as voided,
+			        count(r.id) filter (where not r.is_out)::int as total, -- a marshal OUT tap is not another sighting
+			        count(r.id) filter (where r.voided and not r.is_out)::int as voided,
 			        count(distinct p.id)::int as runners,
 			        count(r.id) filter (where p.id is null)::int as unmatched,
 			        max(r.read_at_ms) as last_read_ms,
