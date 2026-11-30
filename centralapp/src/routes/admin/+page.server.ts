@@ -124,8 +124,8 @@ export const actions = {
 				[src, to]
 			);
 			await c.query(
-				`insert into participants(event_id, category_id, batch_id, bib, name, tag, extra, gender, age, release, penalty_ms, penalty_note)
-				 select $2, nc.id, nb.id, p.bib, p.name, p.tag, p.extra, p.gender, p.age, p.release, p.penalty_ms, p.penalty_note from participants p
+				`insert into participants(event_id, category_id, batch_id, bib, name, tag, extra, gender, age, release, penalty_ms, penalty_note, wait_ms, wait_note)
+				 select $2, nc.id, nb.id, p.bib, p.name, p.tag, p.extra, p.gender, p.age, p.release, p.penalty_ms, p.penalty_note, p.wait_ms, p.wait_note from participants p
 				 left join categories oc on oc.id=p.category_id left join categories nc on nc.event_id=$2 and nc.name=oc.name
 				 left join batches ob on ob.id=p.batch_id left join batches nb on nb.category_id=nc.id and nb.name=ob.name
 				 where p.event_id=$1`,

@@ -19,6 +19,7 @@ export type P = {
 	photo?: number | null; // when the winner photo was last changed (ms), null = none
 	finishOverride?: number | null; // admin-corrected finish clock time (epoch ms); replaces the finish reads
 	penaltyMs?: number; // time penalty set by the organizer, added to the total time
+	waitMs?: number; // wait time set by the organizer (held on course), taken off the total time
 	members?: { id: number; name: string; gender?: string; age?: number | null }[]; // relay/duo: the runners of this team
 };
 export type S = { id: number; name: string; kind: string; ord: number };
@@ -37,9 +38,10 @@ export type Row = {
 	photo: number | null;
 	overridden?: boolean;
 	penalty?: number; // ms already included in `time`
+	wait?: number; // ms already taken off `time`
 	members?: { name: string }[]; // relay/duo: the team's runners (the team finishes on its first finish read)
 };
-export type Winner = { place: number; bib: string; name: string; time: number; detail?: string; photo?: number | null };
+export type Winner = { place: number; bib: string; name: string; time: number; detail?: string; photo?: number | null; members?: { name: string }[] };
 export type Award = { key: string; name: string; winners: Winner[] };
 export type Cat = {
 	id: number;
@@ -92,7 +94,7 @@ export const categoryLabel = (category: string, division?: string) => (division 
 
 /** `rows` are the category's finishers, already ranked. Which awards exist is decided by `o` (the organizer's ticks). */
 export function buildAwards(rows: Row[], o: CategoryOptions): Award[] {
-	const win = (r: Row, place: number, detail?: string): Winner => ({ place, bib: r.bib, name: r.name, time: r.time!, photo: r.photo, ...(detail ? { detail } : {}) });
+	const win = (r: Row, place: number, detail?: string): Winner => ({ place, bib: r.bib, name: r.name, time: r.time!, photo: r.photo, ...(detail ? { detail } : {}), ...(r.members?.length ? { members: r.members } : {}) });
 	const top = (list: Row[], n = o.places): Winner[] => list.slice(0, n).map((r, i) => win(r, i + 1));
 	// "exclusive": an Overall, Men, Women or Mixed winner keeps that prize only; age-group, youngest/oldest and custom
 	// awards go to the next runner or team. Men/Women/Mixed themselves skip only the Overall podium.
@@ -219,6 +221,7 @@ export function computeResults(
 				if (start !== null && !timed && (p.finishOverride ?? anyTime.at) !== null) badStart++;
 				const finishAt = timed ? rawFinish : null;
 				const penalty = Math.max(0, Number(p.penaltyMs) || 0);
+				const wait = Math.max(0, Number(p.waitMs) || 0);
 				const first = new Map<number, number>();
 				const by = new Map<number, string>();
 				const src = new Map<number, string>(); // how that same first read got in: rfid, marshal, station_manual, admin_manual
@@ -249,7 +252,7 @@ export function computeResults(
 					rank: null,
 					bib: p.bib,
 					name: p.name,
-					time: finishAt !== null ? finishAt - start! + penalty : null,
+					time: finishAt !== null ? Math.max(0, finishAt - start! + penalty - wait) : null,
 					finishAt,
 					splits,
 					gender: teamGender(p),
@@ -258,12 +261,13 @@ export function computeResults(
 					photo: p.photo ?? null,
 					overridden: p.finishOverride != null,
 					...(penalty ? { penalty } : {}),
+					...(wait ? { wait } : {}),
 					...(p.members?.length ? { members: p.members.map((m) => ({ name: m.name })) } : {})
 				};
 			});
 			const rankBy = 'rank_by' in cat ? cat.rank_by : undefined;
 			const byFinish = rankBy === 'finish'; // first across the line, whatever their start
-			const done = rows.filter((r) => r.time !== null).sort((a, b) => (byFinish ? a.finishAt! + (a.penalty ?? 0) - b.finishAt! - (b.penalty ?? 0) : a.time! - b.time!) || a.bib.localeCompare(b.bib, undefined, { numeric: true }));
+			const done = rows.filter((r) => r.time !== null).sort((a, b) => (byFinish ? a.finishAt! + (a.penalty ?? 0) - (a.wait ?? 0) - b.finishAt! - (b.penalty ?? 0) + (b.wait ?? 0) : a.time! - b.time!) || a.bib.localeCompare(b.bib, undefined, { numeric: true }));
 			done.forEach((r, i) => (r.rank = i + 1));
 			const started = members.filter((p) => startOf(p) !== null).length;
 			const o = optionsFor(cat.id);
@@ -271,7 +275,7 @@ export function computeResults(
 			const timeOf = new Map(done.map((r) => [r.bib, r.time]));
 			const progress = buildProgress(
 				course,
-				members.map((p) => ({ bib: p.bib, name: p.name, start: track.get(p.bib)!.start, first: track.get(p.bib)!.first, by: track.get(p.bib)!.by, src: track.get(p.bib)!.src, finished: rankOf.has(p.bib) || crossed.has(p.bib), rank: rankOf.get(p.bib) ?? null, time: timeOf.get(p.bib) ?? null, division: divisionOf(p), penalty: Math.max(0, Number(p.penaltyMs) || 0) }))
+				members.map((p) => ({ bib: p.bib, name: p.name, start: track.get(p.bib)!.start, first: track.get(p.bib)!.first, by: track.get(p.bib)!.by, src: track.get(p.bib)!.src, finished: rankOf.has(p.bib) || crossed.has(p.bib), rank: rankOf.get(p.bib) ?? null, time: timeOf.get(p.bib) ?? null, division: divisionOf(p), penalty: Math.max(0, Number(p.penaltyMs) || 0), wait: Math.max(0, Number(p.waitMs) || 0) }))
 			);
 			return { id: cat.id, name: cat.name, rows: done, started, total: members.length, awards: buildAwards(done, o), places: o.places, course, progress, noStart, badStart, gunMs: gun.get(`c${cat.id}`) ?? null, gunManual: manual.has(`c${cat.id}`), rankBy: (rankBy === 'chip' || rankBy === 'finish' ? rankBy : 'elapsed') as 'elapsed' | 'chip' | 'finish', underway: members.some((p) => (byP.get(p.id) ?? []).some((r) => kind.get(r.station_id)?.kind !== 'start')), readGuns: Object.fromEntries([...new Set(members.map(groupOf))].filter((g) => !manual.has(g) && gun.has(g)).map((g) => [g, gun.get(g)!])) };
 		})

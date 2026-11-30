@@ -41,14 +41,14 @@
 	let ovrErr = $state('');
 	let ovrBusy = $state(false);
 	const overrideOf = (bib: string) => data.overrides.find((o) => o.bib === bib);
-	// Progress page: the time penalty for one runner or team
-	let pen = $state<{ bib: string; name: string; minutes: string; note: string } | null>(null);
+	// Progress page: the time penalty (added) or wait time (taken off) for one runner or team; one dialog for both
+	let pen = $state<{ kind: 'penalty' | 'wait'; bib: string; name: string; minutes: string; note: string } | null>(null);
 	let penErr = $state('');
 	let penBusy = $state(false);
-	function openPenalty(r: { bib: string; name: string }) {
+	function openPenalty(r: { bib: string; name: string }, kind: 'penalty' | 'wait' = 'penalty') {
 		const p = data.participants.find((x) => x.bib === r.bib);
-		const ms = Number(p?.penalty_ms ?? 0);
-		pen = { bib: r.bib, name: r.name, minutes: ms ? String(Math.round((ms / 60000) * 100) / 100) : '', note: p?.penalty_note ?? '' };
+		const ms = Number((kind === 'wait' ? p?.wait_ms : p?.penalty_ms) ?? 0);
+		pen = { kind, bib: r.bib, name: r.name, minutes: ms ? String(Math.round((ms / 60000) * 100) / 100) : '', note: (kind === 'wait' ? p?.wait_note : p?.penalty_note) ?? '' };
 		penErr = '';
 	}
 	async function savePenalty(clear = false) {
@@ -57,12 +57,13 @@
 		penErr = '';
 		try {
 			const fd = new FormData();
+			fd.set('kind', pen.kind);
 			fd.set('bib', pen.bib);
 			fd.set('minutes', clear ? '0' : String(pen.minutes ?? '').trim() || '0');
 			fd.set('note', clear ? '' : pen.note);
 			const r = await fetch('?tab=progress&/setPenalty', { method: 'POST', body: fd, headers: { 'x-sveltekit-action': 'true' } });
 			const res = deserialize(await r.text());
-			if (res.type !== 'success') return (penErr = (res.type === 'failure' && (res.data as { error?: string })?.error) || 'Could not save the penalty.');
+			if (res.type !== 'success') return (penErr = (res.type === 'failure' && (res.data as { error?: string })?.error) || `Could not save the ${pen.kind === 'wait' ? 'wait time' : 'penalty'}.`);
 			pen = null;
 			await invalidateAll();
 		} finally {
@@ -226,6 +227,17 @@
 		const batchOf = new Map(data.participants.map((p) => [p.bib, p.batch_id]));
 		return rows.filter((r) => (batchOf.get(r.bib) ?? null) === (progBatch === 'none' ? null : progBatch));
 	});
+	// Progress search: bib, name or a team member's name; narrows the table only (the counts stay for the whole category/batch)
+	let progQ = $state('');
+	const progTableRows = $derived.by(() => {
+		const words = progQ.toLowerCase().split(/\s+/).filter(Boolean);
+		if (!words.length) return progRows;
+		const members = new Map(data.participants.map((p) => [p.bib, (p.members ?? []).map((m: { name: string }) => m.name).join(' ')]));
+		return progRows.filter((r) => {
+			const hay = `${r.bib} ${r.name} ${members.get(r.bib) ?? ''}`.toLowerCase();
+			return words.every((w) => hay.includes(w));
+		});
+	});
 	// with All batches picked, a Batch column says which batch each runner is in
 	const progBatchCol = $derived.by(() => {
 		if (progBatch !== 'all' || !progBatches.length) return undefined;
@@ -325,11 +337,18 @@
 	};
 	const whenText = (ms: number | string) => new Date(Number(ms)).toLocaleString([], { dateStyle: 'medium', timeStyle: 'medium' });
 	// the typed time travels as epoch ms, so the server never guesses a timezone
+	// what the organizer typed in a start-time field, kept until saved: Starts/Categories reload on every read or heartbeat,
+	// and that reload used to put the saved (or, not started, the current) time back into the field mid-typing
+	let gunDraft = $state<Record<string, string>>({});
 	const typedTime = ({ formData, cancel }: { formData: FormData; cancel: () => void }) => {
 		const t = new Date(String(formData.get('at'))).getTime();
 		if (!Number.isFinite(t)) return cancel();
 		formData.set('ms', String(t));
-		return ({ update }: { update: (o?: { reset?: boolean }) => Promise<void> }) => update({ reset: false }); // keep the typed time in the field
+		const key = `${formData.get('kind')}${formData.get('id')}`;
+		return async ({ result, update }: { result: { type: string }; update: (o?: { reset?: boolean }) => Promise<void> }) => {
+			await update({ reset: false }); // keep the typed time in the field
+			if (result.type === 'success') delete gunDraft[key]; // saved: the field follows the stored start again
+		};
 	};
 	// the Reset button asks first, then submits its own form
 	const confirmReset = (label: string, e: MouseEvent) => {
@@ -415,7 +434,7 @@
 	<form method="POST" action="?tab={tab}&/startGun" use:enhance={typedTime} class="flex items-center gap-1">
 		<input type="hidden" name="kind" value={kind} />
 		<input type="hidden" name="id" value={id} />
-		<input type="datetime-local" step="1" name="at" value={localInput(gun)} class="h-9 border-2 border-border bg-card px-2 text-sm" aria-label="Start time for {label}" required />
+		<input type="datetime-local" step="1" name="at" value={gunDraft[`${kind}${id}`] ?? localInput(gun)} oninput={(e) => (gunDraft[`${kind}${id}`] = e.currentTarget.value)} class="h-9 border-2 border-border bg-card px-2 text-sm" aria-label="Start time for {label}" required />
 		<Button type="submit" variant="outline" size="sm" class={small}>{gun ? 'Correct time' : 'Set time'}</Button>
 	</form>
 {/snippet}
@@ -456,15 +475,15 @@
 		<Dialog.Content class="border-2 border-border sm:max-w-lg">
 			<div class="space-y-3">
 				<Dialog.Header>
-					<Dialog.Title class="font-display text-4xl leading-[0.85] font-black uppercase">Penalty — {pen.bib} {pen.name}</Dialog.Title>
-					<Dialog.Description>Minutes added to this runner's or team's total time. It changes their place and awards, and shows as a penalty under the time.</Dialog.Description>
+					<Dialog.Title class="font-display text-4xl leading-[0.85] font-black uppercase">{pen.kind === 'wait' ? 'Wait time' : 'Penalty'} — {pen.bib} {pen.name}</Dialog.Title>
+					<Dialog.Description>{pen.kind === 'wait' ? 'Minutes the runner or team was held on course, taken off their total time. It changes their place and awards, and shows as a wait under the time.' : "Minutes added to this runner's or team's total time. It changes their place and awards, and shows as a penalty under the time."}</Dialog.Description>
 				</Dialog.Header>
 				{#if penErr}<p class="font-bold text-destructive" role="alert">{penErr}</p>{/if}
-				<label class="block font-bold uppercase">Penalty (minutes)<input type="number" min="0" max="600" step="0.5" inputmode="decimal" bind:value={pen.minutes} placeholder="e.g. 2" class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 font-normal" /></label>
-				<label class="block font-bold uppercase">Reason <span class="font-normal normal-case text-muted-foreground">(optional)</span><input bind:value={pen.note} maxlength="300" placeholder="e.g. Missed a station" class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 font-normal normal-case" /></label>
+				<label class="block font-bold uppercase">{pen.kind === 'wait' ? 'Wait time' : 'Penalty'} (minutes)<input type="number" min="0" max="600" step="0.5" inputmode="decimal" bind:value={pen.minutes} placeholder="e.g. 2" class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 font-normal" /></label>
+				<label class="block font-bold uppercase">Reason <span class="font-normal normal-case text-muted-foreground">(optional)</span><input bind:value={pen.note} maxlength="300" placeholder={pen.kind === 'wait' ? 'e.g. Held at the road crossing' : 'e.g. Missed a station'} class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 font-normal normal-case" /></label>
 				<div class="flex flex-wrap gap-2">
-					<Button class="h-11 font-bold uppercase" disabled={penBusy} onclick={() => savePenalty()}>{penBusy ? 'Saving…' : 'Save penalty'}</Button>
-					{#if Number(data.participants.find((x) => x.bib === pen?.bib)?.penalty_ms ?? 0) > 0}<Button variant="outline" class="h-11 border-2 font-bold uppercase" disabled={penBusy} onclick={() => savePenalty(true)}>Remove penalty</Button>{/if}
+					<Button class="h-11 font-bold uppercase" disabled={penBusy} onclick={() => savePenalty()}>{penBusy ? 'Saving…' : pen.kind === 'wait' ? 'Save wait time' : 'Save penalty'}</Button>
+					{#if Number((pen.kind === 'wait' ? data.participants.find((x) => x.bib === pen?.bib)?.wait_ms : data.participants.find((x) => x.bib === pen?.bib)?.penalty_ms) ?? 0) > 0}<Button variant="outline" class="h-11 border-2 font-bold uppercase" disabled={penBusy} onclick={() => savePenalty(true)}>{pen.kind === 'wait' ? 'Remove wait time' : 'Remove penalty'}</Button>{/if}
 					<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (pen = null)}>Cancel</Button>
 				</div>
 			</div>
@@ -1108,8 +1127,14 @@
 						<div class="flex flex-wrap items-center gap-3"><span class="w-40 font-display text-2xl leading-none font-black uppercase">{cat.name}</span>{@render releaseButtons('category', cat.id, catLevel(cat.id))}</div>
 					{/each}
 					{#if progBatches.length}
-						<!-- one card per batch: its bibs, how many finished, what the board shows, and its own buttons -->
-						<ul class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+						<!-- one card per batch: its bibs, how many finished, what the board shows, and its own buttons; folded so many batches don't bury the table -->
+						<details class="group border-2 border-border">
+						<summary class="flex cursor-pointer list-none items-center gap-3 p-3 font-display text-xl font-black uppercase select-none [&::-webkit-details-marker]:hidden">
+							<span class="inline-block transition-transform group-open:rotate-90" aria-hidden="true">▶</span>
+							Batches ({progBatches.length})
+							<span class="font-sans text-sm font-bold tracking-wide text-muted-foreground">{progBatches.filter((b) => b.gun_ms).length} started · {progBatches.filter((b) => (batchLevel(b) ?? catLevel(b.category_id)) === 'released').length} released</span>
+						</summary>
+						<ul class="grid gap-3 border-t-2 border-border p-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
 							{#each progBatches as b (b.id)}
 								{@const own = batchLevel(b)}
 								{@const shows = own ?? catLevel(b.category_id)}
@@ -1129,10 +1154,10 @@
 								</li>
 							{/each}
 						</ul>
+						</details>
 					{/if}
 				{/if}
 			</div>
-			<p class="text-muted-foreground print:hidden">Live: who has reached which station in each category. Times are the race time at that station (the start shows the clock time). A runner who has a later read but none at an earlier station on their course is flagged, so the missed read can be added on the Reads page. Their result is kept.</p>
 			{#if data.progressData.length > 1}
 				<div class="flex flex-wrap gap-2 print:hidden" role="tablist" aria-label="Category">
 					{#each data.progressData as c (c.id)}
@@ -1156,13 +1181,18 @@
 				{@const pmin = (ms: number) => Math.round((ms / 60000) * 100) / 100}
 				<h2 class="hidden font-display text-3xl font-black uppercase print:block">{data.event.name} · Progress · {c.name}{progBatch === 'all' || !progBatches.length ? '' : progBatch === 'none' ? ' · No batch' : ` · Batch ${progBatches.find((b) => b.id === progBatch)?.name ?? ''}`} <span class="text-base font-normal">printed {new Date(now).toLocaleString()}</span></h2>
 				<section class="border-2 border-border bg-card print:border-0 print:[print-color-adjust:exact] print:[zoom:0.65]">
-					<h3 class="flex flex-wrap items-baseline justify-between gap-2 bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase">
-						<span>{c.name}</span>
+					<h3 class="flex flex-wrap items-center justify-between gap-2 bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase">
+						<span class="flex flex-wrap items-center gap-3">
+							{c.name}
+							<!-- search sits in the header, beside the category name -->
+							<Input type="search" bind:value={progQ} placeholder="Search by bib or name" autocomplete="off" class="h-9 w-56 border-2 bg-card font-sans text-base font-normal tracking-normal text-foreground normal-case sm:w-72 print:hidden" aria-label="Search runners in {c.name}" />
+							{#if progQ.trim()}<span role="status" class="font-sans text-base font-normal tracking-wide normal-case print:hidden">Showing <b>{progTableRows.length}</b> of <b>{progRows.length}</b></span>{/if}
+						</span>
 						<span class="text-base font-normal tracking-wide">{progRows.filter((r) => r.state === 'finished').length} finished · {progRows.filter((r) => r.start !== null).length} started · {progRows.length} registered{flagged ? ` · ${flagged} to check` : ''}</span>
 						<button type="button" class="border-2 border-primary-foreground px-3 py-1 text-sm font-bold tracking-wide uppercase print:hidden" onclick={printProgress}>Print</button>
 					</h3>
 					<p class="border-b-2 border-border px-4 py-2 text-sm">Under each time: <b>RFID</b> = the reader, <b>Marshal tap</b> = a marshal's phone, <b>Station tap</b> = tapped on the station laptop, <b>Admin entry</b> = typed in the Reads tab, <b>Override</b> = finish time corrected by the admin. <b>{byHand}</b> read{byHand === 1 ? '' : 's'} here {byHand === 1 ? 'was' : 'were'} not from the reader.</p>
-					{#key `${c.id}-${progBatch}`}<ProgressTable course={c.course} rows={progRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i] }] : [])) })} onPenalty={(r) => openPenalty(r)} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
+					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i] }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
 				</section>
 				<!-- print only: the summary that closes the printed sheet -->
 				<section class="hidden space-y-3 border-2 border-black p-4 text-black print:block print:break-inside-avoid">
@@ -1252,7 +1282,7 @@
 					{#if isRes}
 						<Table.Root>
 							<Table.Header>
-								<Table.Row>{#each ['Rank', 'Bib', 'Name', 'Gender', 'Age', 'Elapsed', 'Penalty', 'Total', ''] as h}<Table.Head class="font-bold tracking-wide uppercase">{h}</Table.Head>{/each}</Table.Row>
+								<Table.Row>{#each ['Rank', 'Bib', 'Name', 'Gender', 'Age', 'Elapsed', 'Penalty', 'Wait', 'Total', ''] as h}<Table.Head class="font-bold tracking-wide uppercase">{h}</Table.Head>{/each}</Table.Row>
 							</Table.Header>
 							<Table.Body>
 								{#each c.rows as r (r.bib)}
@@ -1262,8 +1292,9 @@
 										<Table.Cell>{r.name || '—'}</Table.Cell>
 										<Table.Cell>{genderLabel(r.gender) || '—'}</Table.Cell>
 										<Table.Cell>{r.age ?? '—'}</Table.Cell>
-										<Table.Cell class="tabular-nums">{fmt(r.time! - (r.penalty ?? 0))}</Table.Cell>
+										<Table.Cell class="tabular-nums">{fmt(r.time! - (r.penalty ?? 0) + (r.wait ?? 0))}</Table.Cell>
 											<Table.Cell class="tabular-nums {r.penalty ? 'font-bold text-destructive' : 'text-muted-foreground'}">{r.penalty ? '+' + fmt(r.penalty) : '—'}</Table.Cell>
+											<Table.Cell class="tabular-nums {r.wait ? 'font-bold text-start' : 'text-muted-foreground'}">{r.wait ? '−' + fmt(r.wait) : '—'}</Table.Cell>
 											<Table.Cell class="font-bold tabular-nums">{fmt(r.time!)}</Table.Cell>
 										<Table.Cell class="print:hidden">
 											{#if r.overridden}
@@ -1277,7 +1308,7 @@
 										</Table.Cell>
 									</Table.Row>
 								{:else}
-									<Table.Row><Table.Cell colspan={9} class="p-4 text-muted-foreground">No finishers yet.</Table.Cell></Table.Row>
+									<Table.Row><Table.Cell colspan={10} class="p-4 text-muted-foreground">No finishers yet.</Table.Cell></Table.Row>
 								{/each}
 							</Table.Body>
 						</Table.Root>

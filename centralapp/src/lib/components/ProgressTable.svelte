@@ -5,8 +5,8 @@
 	import { flip } from 'svelte/animate';
 
 	// Who has reached which station. `flags` (admin) also shows runners who skipped a station, so a missed read can be fixed.
-	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; still?: boolean };
-	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, still = false }: Props = $props();
+	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; still?: boolean };
+	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, still = false }: Props = $props();
 	const mins = (ms: number) => `${Math.round((ms / 60000) * 100) / 100} min`;
 	const showDivision = $derived(rows.some((r) => r.division)); // pageSize 0 = show every row
 
@@ -59,6 +59,7 @@
 				{#if flags}<th class="px-3 py-2 font-bold tracking-wide uppercase {head}">Check</th>{/if}
 				{#if release}<th class="print:hidden px-3 py-2 font-bold tracking-wide uppercase {head}">Live board</th>{/if}
 				{#if onPenalty}<th class="print:hidden px-3 py-2 font-bold tracking-wide uppercase {head}">Penalty</th>{/if}
+				{#if onWait}<th class="print:hidden px-3 py-2 font-bold tracking-wide uppercase {head}" title="Time the runner was held on course; taken off the total time">Wait time</th>{/if}
 				{#if onOverride}<th class="print:hidden px-3 py-2 {head}"></th>{/if}
 			</tr>
 		</thead>
@@ -82,7 +83,7 @@
 								{#if v !== null && r.at[i] !== null && course[i].kind !== 'finish' && (!isStart(i) ? r.start !== null : r.at[i] !== r.start)}<span class="block font-sans {big ? 'text-base' : 'text-xs'} font-normal text-muted-foreground">{isStart(i) ? 'read ' : ''}{clock(r.at[i]!)}</span>{/if}
 							</td>
 					{/each}
-					<td class="px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black">{r.time !== null ? fmt(r.time) : '—'}{#if r.penalty && r.time !== null}<span class="block font-sans text-xs font-bold text-destructive normal-case" title="Included in the total time">+{mins(r.penalty)} penalty</span>{/if}</td>
+					<td class="px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black">{r.time !== null ? fmt(r.time) : '—'}{#if r.penalty && r.time !== null}<span class="block font-sans text-xs font-bold text-destructive normal-case" title="Included in the total time">+{mins(r.penalty)} penalty</span>{/if}{#if r.wait && r.time !== null}<span class="block font-sans text-xs font-bold text-start normal-case" title="Already taken off the total time">−{mins(r.wait)} wait</span>{/if}</td>
 					{#if flags}
 						<td class="px-3 py-1">
 							{#if r.missed.length}<span class="inline-block border-2 border-destructive px-1 font-bold text-destructive uppercase">Missed {r.missed.length}: {r.missed.join(', ')}</span>{/if}
@@ -90,6 +91,7 @@
 					{/if}
 					{#if release}<td class="print:hidden px-3 py-1 whitespace-nowrap {text}">{@render release(r)}</td>{/if}
 					{#if onPenalty}<td class="print:hidden px-3 py-1 whitespace-nowrap {text}"><button type="button" class="underline" onclick={() => onPenalty(r)}>{r.penalty ? `+${mins(r.penalty)}` : 'Add'}</button></td>{/if}
+					{#if onWait}<td class="print:hidden px-3 py-1 whitespace-nowrap {text}"><button type="button" class="underline" onclick={() => onWait(r)}>{r.wait ? `−${mins(r.wait)}` : 'Add'}</button></td>{/if}
 					{#if onOverride}<td class="print:hidden px-3 py-1 {text}"><button type="button" class="underline" onclick={() => onOverride(r)}>{overridden?.(r.bib) ? 'Override ✓' : 'Override'}</button></td>{/if}
 				</tr>
 			{:else}
