@@ -17,7 +17,8 @@
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { ago } from '$lib/time';
-	import { fmt, genderLabel } from '$lib/results';
+	import { fmt, genderLabel, teamAge, teamGender } from '$lib/results';
+	import { resolveOptions } from '$lib/awardcfg';
 	import { countRunners, epcToCard } from '$lib/runners';
 	import { headcount } from '$lib/headcount';
 	import { sourceLabel } from '$lib/readtrail';
@@ -269,15 +270,25 @@
 	// search + category filter for the Participants list
 	let search = $state('');
 	let catFilter = $state(''); // '' = all, 'none' = no category, else a category id
+	let genderFilter = $state(''); // '' = all, else M | F | X (judged like the awards: a team with men and women is X)
+	let ageFilter = $state(''); // '' = all, else an age group label of the chosen category
+	// the chosen category's award age groups; all categories = the event's default brackets
+	const ageGroups = $derived(resolveOptions(data.awards, data.awards.config, Number(catFilter) || 0).groups);
+	const ageGroup = $derived(ageGroups.find((g) => g.label === ageFilter));
 	const filtered = $derived.by(() => {
 		const words = search.toLowerCase().split(/\s+/).filter(Boolean);
 		return data.participants.filter((p) => {
 			if (catFilter === 'none' ? p.category_id !== null : catFilter !== '' && String(p.category_id) !== catFilter) return false;
+			if (genderFilter && teamGender(p) !== genderFilter) return false;
+			if (ageGroup) {
+				const age = teamAge(p);
+				if (age === null || age < ageGroup.min || age > ageGroup.max) return false;
+			}
 			const hay = `${p.bib} ${p.name} ${p.members?.map((m: { name: string; tag: string }) => `${m.name} ${m.tag}`).join(' ') ?? ''} ${p.tag} ${p.category ?? ''} ${p.gender === 'M' ? 'male men' : p.gender === 'F' ? 'female women' : ''} ${p.age ?? ''}`.toLowerCase();
 			return words.every((w) => hay.includes(w)); // every word must match somewhere, so "maria 10k" narrows
 		}).sort((a, b) => a.bib.localeCompare(b.bib, undefined, { numeric: true }));
 	});
-	const filtering = $derived(search.trim() !== '' || catFilter !== '');
+	const filtering = $derived(search.trim() !== '' || catFilter !== '' || genderFilter !== '' || !!ageGroup);
 	let importMode = $state<'bibs' | 'csv' | 'one' | 'tags'>('bibs');
 	let importOpen = $state(false);
 	let batchDlg = $state<{ kind: 'add' | 'assign' | 'find'; cat: number } | null>(null); // which category's batch dialog is open
@@ -545,7 +556,7 @@
 			{#if t.notes.length}<p class="text-destructive">Skipped: {t.notes.join('; ')}</p>{/if}
 		</div>
 	{/if}
-	{#if form?.awardsSaved}<p class="border-2 border-border bg-card p-3 font-bold">Awards settings saved.</p>{/if}
+	{#if form?.awardsSaved}<p class="border-2 border-border bg-card p-3 font-bold print:hidden">Awards settings saved.</p>{/if}
 	{#if form?.revealSet !== undefined}<p class="border-2 border-border bg-card p-3 font-bold">{form.revealSet ? 'Awards are now visible on the live board.' : 'Awards are now hidden from the public board.'}</p>{/if}
 	{#if form?.saved}<p class="border-2 border-border bg-card p-3 font-bold">Participant saved.</p>{/if}
 	{#if form?.manualAdded}<p class="border-2 border-border bg-card p-3 font-bold">Manual read added.</p>{/if}
@@ -576,9 +587,15 @@
 				<p class="text-lg" role="status">
 					{#if filtering}Showing <b>{countRunners(filtered)}</b> of <b>{countRunners(data.participants)}</b> runners{:else}<b>{countRunners(data.participants)}</b> runners{#if countRunners(data.participants) !== data.participants.length}&nbsp;({data.participants.length} entries){/if} in <b>{data.categories.length}</b> categories{/if}
 				</p>
-				<Button class="h-11 font-bold uppercase" onclick={() => ((importError = ''), (importOpen = true))}>Import participants</Button>
+				<div class="flex gap-2 print:hidden">
+					<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => window.print()}>Print</Button>
+					<Button class="h-11 font-bold uppercase" onclick={() => ((importError = ''), (importOpen = true))}>Import participants</Button>
+				</div>
 			</div>
-			<div class="flex flex-wrap items-end gap-3">
+			<h2 class="hidden font-display text-4xl font-black uppercase print:block">
+				{data.event.name} · Participants{catFilter ? ` · ${catFilter === 'none' ? 'No category' : (data.categories.find((c) => String(c.id) === catFilter)?.name ?? '')}` : ''}{genderFilter ? ` · ${({ M: 'Men', F: 'Women', X: 'Mixed' } as Record<string, string>)[genderFilter]}` : ''}{ageGroup ? ` · Age ${ageGroup.label}` : ''}{search.trim() ? ` · "${search.trim()}"` : ''}
+			</h2>
+			<div class="flex flex-wrap items-end gap-3 print:hidden">
 				<div class="min-w-64 flex-1">
 					<Label class={lbl} for="psearch">Search</Label>
 					<Input id="psearch" type="search" bind:value={search} placeholder="Bib, name, tag, gender, age…" autocomplete="off" class="h-11 border-2" />
@@ -591,14 +608,30 @@
 						<option value="none">No category ({countRunners(data.participants.filter((p) => p.category_id === null))})</option>
 					</select>
 				</div>
-				{#if filtering}<Button type="button" variant="outline" class="h-11 border-2 border-border bg-card font-bold uppercase hover:bg-accent" onclick={() => ((search = ''), (catFilter = ''))}>Clear</Button>{/if}
+				<div class="w-40">
+					<Label class={lbl} for="pgen">Gender</Label>
+					<select id="pgen" bind:value={genderFilter} class={field}>
+						<option value="">All</option>
+						<option value="M">Men</option>
+						<option value="F">Women</option>
+						<option value="X">Mixed teams</option>
+					</select>
+				</div>
+				<div class="w-40">
+					<Label class={lbl} for="pagegrp">Age group</Label>
+					<select id="pagegrp" bind:value={ageFilter} class={field}>
+						<option value="">All ages</option>
+						{#each ageGroups as g (g.label)}<option value={g.label}>{g.label}</option>{/each}
+					</select>
+				</div>
+				{#if filtering}<Button type="button" variant="outline" class="h-11 border-2 border-border bg-card font-bold uppercase hover:bg-accent" onclick={() => ((search = ''), (catFilter = ''), (genderFilter = ''), (ageFilter = ''))}>Clear</Button>{/if}
 			</div>
 			<div class="border-2 border-border bg-card">
 				<Table.Root>
 					<Table.Header>
 						<Table.Row class="bg-primary hover:bg-primary">
 							{#each ['Bib', 'Name', 'Team name', 'Category', 'Gender', 'Age', 'Tag', 'Station reading', ''] as h}
-								<Table.Head class="font-bold tracking-wide text-primary-foreground uppercase">{h}</Table.Head>
+								<Table.Head class="font-bold tracking-wide text-primary-foreground uppercase {h ? '' : 'print:hidden'}">{h}</Table.Head>
 							{/each}
 						</Table.Row>
 					</Table.Header>
@@ -665,7 +698,7 @@
 							{:else}
 								<!-- a relay/duo team shows one row per runner (team name beside them); Edit/Delete act on the whole team from its first row -->
 								{#each p.members?.length ? p.members : [p] as m, mi}
-								<Table.Row>
+								<Table.Row class="print:break-inside-avoid">
 									<Table.Cell class="font-display text-3xl font-black">{p.bib}</Table.Cell>
 									<Table.Cell class="text-lg">{m.name || '—'}</Table.Cell>
 									<Table.Cell class="text-lg">{p.members?.length ? p.name : '—'}</Table.Cell>
@@ -674,7 +707,7 @@
 									<Table.Cell>{m.age ?? '—'}</Table.Cell>
 									<Table.Cell>{m.tag || '—'}</Table.Cell>
 									<Table.Cell>{m.tag ? epcToCard(m.tag) : '—'}</Table.Cell>
-									<Table.Cell class="text-right whitespace-nowrap">
+									<Table.Cell class="text-right whitespace-nowrap print:hidden">
 										{#if mi === 0}
 										<Button variant="outline" size="sm" class={small} onclick={() => (editing = p.id)}>Edit</Button>
 										<form method="POST" action="?tab={tab}&/deleteParticipant" use:enhance class="inline">
@@ -702,6 +735,7 @@
 		<div class="space-y-4">
 			<form method="POST" action="?tab={tab}&/addCategory" use:enhance class="flex gap-2 border-2 border-border bg-card p-4">
 				<Input name="name" placeholder="e.g. 10K Women 18-29" class="h-11 border-2" required />
+				<Input name="sort" type="number" step="1" placeholder="Order" title="Display order on every board and list (1 first). Blank = after the last." aria-label="Display order" class="h-11 w-28 border-2" />
 				<Button type="submit" class="h-11 font-bold uppercase">Add</Button>
 			</form>
 			{#if form?.batchAssigned !== undefined}<p class="border-2 border-border bg-card p-3 font-bold">{form.batchAssigned} runner(s) assigned.</p>{/if}
@@ -727,6 +761,11 @@
 							</div>
 						</div>
 						<div class="mt-3 flex flex-wrap items-center justify-between gap-3">
+							<form method="POST" action="?tab={tab}&/setCategorySort" use:enhance={() => ({ update }) => update({ reset: false })} class="flex items-center gap-2">
+								<input type="hidden" name="id" value={c.id} />
+								<Label class={lbl} for="so{c.id}">Display order</Label>
+								<Input id="so{c.id}" name="sort" type="number" step="1" required value={c.sort} onchange={(e) => e.currentTarget.form?.requestSubmit()} class="h-11 w-24 border-2" title="Lower comes first on every board and list; same number = by name" />
+							</form>
 							<form method="POST" action="?tab={tab}&/setRankBy" use:enhance={() => ({ update }) => update({ reset: false })} class="flex flex-wrap items-center gap-2">
 								<input type="hidden" name="id" value={c.id} />
 								<Label class={lbl} for="rb{c.id}">Winner decided by</Label>
@@ -1195,7 +1234,7 @@
 			{/if}
 			<h2 class="hidden font-display text-4xl font-black uppercase print:block">{data.event.name} · {isRes ? 'Results' : 'Award list'}</h2>
 			{#each resShown as c, i (c.id)}
-				<section class="border-2 border-border bg-card print:break-inside-avoid-page {i ? 'print:break-before-page' : ''}">
+				<section class="border-2 border-border bg-card {i ? 'print:break-before-page' : ''}">
 					<h3 class="flex flex-wrap items-baseline justify-between gap-2 bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase print:text-black">
 						<span>{c.name}</span>
 						<span class="flex items-center gap-3">
@@ -1243,7 +1282,7 @@
 							</Table.Body>
 						</Table.Root>
 					{:else}
-						<div class="grid gap-4 p-4 md:grid-cols-2 print:grid-cols-2">
+						<div class="space-y-4 p-4">
 							{#each c.awards as a (a.key)}
 								<div class="border-2 border-border/15 p-3 print:break-inside-avoid">
 									<h4 class="font-display text-2xl font-black uppercase">{a.name}</h4>

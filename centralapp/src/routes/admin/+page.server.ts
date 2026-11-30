@@ -100,7 +100,7 @@ export const actions = {
 			);
 			const to = ev.rows[0].id;
 			await c.query('insert into stations(event_id, name, kind, ord, km, services) select $2, name, kind, ord, km, services from stations where event_id=$1', [src, to]);
-			await c.query('insert into categories(event_id, name, rank_by, gpx, gpx_name, archived_at, release) select $2, name, rank_by, gpx, gpx_name, archived_at, release from categories where event_id=$1', [src, to]);
+			await c.query('insert into categories(event_id, name, sort, rank_by, gpx, gpx_name, archived_at, release) select $2, name, sort, rank_by, gpx, gpx_name, archived_at, release from categories where event_id=$1', [src, to]);
 			// batches keep their name and release level, not their start clock (gun_ms stays null = not started)
 			await c.query(
 				`insert into batches(category_id, name, release)
