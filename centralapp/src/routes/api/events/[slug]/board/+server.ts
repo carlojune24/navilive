@@ -27,7 +27,8 @@ export const GET = async ({ params, request }) => {
 
 async function compute(eventId: number) {
 	const [stations, categories, batches, participants, tagged, courses, waitRow] = await Promise.all([
-		q('select id, name, kind, ord from stations where event_id=$1 order by ord, id', [eventId]),
+		// name stays what the stations send (taps post it back); label is only shown
+		q('select id, name, label, kind, ord from stations where event_id=$1 order by ord, id', [eventId]),
 		q('select id, name, gun_ms::float8 as gun_ms from categories where event_id=$1 and archived_at is null order by sort, name', [eventId]),
 		q('select b.id, b.name, b.category_id, b.gun_ms::float8 as gun_ms from batches b join categories c on c.id=b.category_id where c.event_id=$1 order by (case when b.name ~ \'^[0-9]{1,9}$\' then b.name::int end), b.name, b.id', [eventId]),
 		// members: a team's runners (duo, relay), shown on the marshal's card

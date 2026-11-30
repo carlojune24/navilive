@@ -32,7 +32,7 @@
 	// the left menu picks the section with ?tab=...
 	const sections = ['participants', 'categories', 'starts', 'stations', 'route', 'progress', 'results', 'awards', 'reads', 'tally', 'bibs', 'marshal', 'release', 'count', 'data', 'connect'];
 	const titles: Record<string, string> = { participants: 'Participants', categories: 'Categories', starts: 'Starts', stations: 'Stations', route: 'Route & map', progress: 'Progress', results: 'Results', awards: 'Awards', reads: 'Reads', tally: 'Tally sheets', bibs: 'Bib list', marshal: 'Marshal tap list', release: 'Batch release tally', count: 'Headcount', data: 'Station data', connect: 'Connect stations' };
-	// Results page: the finish-time override panel for one runner
+	// Progress page: the finish/checkpoint time override panel for one runner
 	// station 0 = the finish; else a checkpoint id from cps (Progress page only)
 	let ovr = $state<{ bib: string; name: string; at: string; day: string; start: number | null; station: number; finishAt: number | null; cps: { id: number; name: string; at: number | null }[] } | null>(null);
 	let ovrBy = $state(typeof localStorage === 'undefined' ? '' : (localStorage.getItem('nv.admin.name') ?? ''));
@@ -119,6 +119,21 @@
 			ovrBusy = false;
 		}
 	}
+	async function clearOverride() {
+		if (!ovr) return;
+		ovrBusy = true;
+		ovrErr = '';
+		try {
+			const fd = new FormData();
+			fd.set('bib', ovr.bib);
+			const r = await fetch('?tab=progress&/clearFinishOverride', { method: 'POST', body: fd, headers: { 'x-sveltekit-action': 'true' } });
+			if (deserialize(await r.text()).type !== 'success') return (ovrErr = 'Could not remove the override.');
+			ovr = null;
+			await invalidateAll();
+		} finally {
+			ovrBusy = false;
+		}
+	}
 	const levelName = { checkpoints: 'Results pending', released: 'Released' } as const;
 	// The live-board buttons answer at once: the new level shows immediately and is saved in the background,
 	// then the real value from the server replaces it (or the change is rolled back with a message).
@@ -175,20 +190,9 @@
 		}
 	}
 	let progCat = $state<number | null>(null); // Progress page: which category is shown
+	let stEdit = $state<number | null>(null); // Stations page: the station being edited
 	let catSel = $state<number | null>(null); // Categories page: which category is shown
 	const catShown = $derived(data.categories.find((c) => c.id === catSel) ?? data.categories[0]);
-	let catBatch = $state<'none' | number | null>(null); // Categories page: which batch of that category ('none' = the runners in no batch)
-	const catBatches = $derived(data.batches.filter((b) => b.category_id === catShown?.id));
-	let catQ = $state(''); // Categories page: search inside the shown category
-	// the panel's rows: the search looks across the whole category, otherwise it is the picked batch
-	const catRows = $derived.by(() => {
-		const all = data.participants.filter((p) => p.category_id === catShown?.id);
-		const words = catQ.toLowerCase().split(' ').filter(Boolean);
-		if (words.length) return all.filter((p) => words.every((w) => `${p.bib} ${p.name}`.toLowerCase().includes(w)));
-		return batchShown ? all.filter((p) => p.batch_id === batchShown.id) : all.filter((p) => !p.batch_id);
-	});
-	const catLoose = $derived(data.participants.filter((p) => p.category_id === catShown?.id && !p.batch_id));
-	const batchShown = $derived(catBatch === 'none' ? null : (catBatches.find((b) => b.id === catBatch) ?? catBatches[0]));
 	// Starts page: tick runners of one category -> next batch; each batch is started and released on its own
 	let stCat = $state<number | null>(null);
 	const stShown = $derived(data.categories.find((c) => c.id === stCat) ?? data.categories[0]);
@@ -306,19 +310,6 @@
 	const filtering = $derived(search.trim() !== '' || catFilter !== '' || genderFilter !== '' || !!ageGroup);
 	let importMode = $state<'bibs' | 'csv' | 'one' | 'tags'>('bibs');
 	let importOpen = $state(false);
-	let batchDlg = $state<{ kind: 'add' | 'assign' | 'find'; cat: number } | null>(null); // which category's batch dialog is open
-	const dlgCat = $derived(batchDlg ? data.categories.find((c) => c.id === batchDlg!.cat) : null);
-	let findQ = $state('');
-	const found = $derived.by(() => {
-		const words = findQ.toLowerCase().split(/\s+/).filter(Boolean);
-		if (!words.length || batchDlg?.kind !== 'find') return [];
-		return data.participants.filter((p) => p.category_id === batchDlg!.cat && words.every((w) => `${p.bib} ${p.name}`.toLowerCase().includes(w))).slice(0, 30);
-	});
-	const dlgBatches = $derived(data.batches.filter((b) => b.category_id === batchDlg?.cat));
-	const batchEnhance = () => async ({ result, update }: { result: { type: string }; update: () => Promise<void> }) => {
-		await update();
-		if (result.type === 'success') batchDlg = null; // a failure stays open with its message
-	};
 	let importError = $state('');
 	// success closes the dialog (the page shows the result banner); a failure stays open with its message inside
 	const importEnhance = () => async ({ result, update }: { result: { type: string; data?: { error?: string } }; update: () => Promise<void> }) => {
@@ -520,6 +511,10 @@
 							Saves as <b>{new Date(ovrMs).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b>{#if ovr.start !== null}, {ovr.station ? 'time from start' : 'total time'} <b>{fmt(ovrMs - ovr.start)}</b>{/if}{#if moved} — the next day, because that time is before the start ({new Date(ovr.start!).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}){/if}.
 						</p>
 					{/if}
+					{#if !ovr.station && overrideOf(ovr.bib)}
+						{@const o = overrideOf(ovr.bib)!}
+						<p class="border-2 border-destructive p-2 text-sm"><b class="uppercase text-destructive">Overridden</b> — {o.reason}{o.by ? ` (${o.by})` : ''}{#if o.has_photo} · <a class="underline" href="/admin/{data.event.slug}/override-photo/{ovr.bib}" target="_blank" rel="noopener">Photo</a>{/if}. Remove override = back to the reader's time.</p>
+					{/if}
 					{#if !ovr.station}
 					<label class="block font-bold uppercase">Reason<input bind:value={ovrReason} maxlength="300" placeholder="e.g. Read delayed; photo shows runner first" class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 font-normal normal-case" /></label>
 					<label class="block font-bold uppercase">Your name<input bind:value={ovrBy} maxlength="80" class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 font-normal normal-case" /></label>
@@ -527,6 +522,7 @@
 					{/if}
 					<div class="flex gap-2">
 						<Button class="h-11 font-bold uppercase" disabled={ovrBusy} onclick={saveOverride}>{ovrBusy ? 'Saving…' : 'Save override'}</Button>
+						{#if !ovr.station && overrideOf(ovr.bib)}<Button variant="outline" class="h-11 border-2 font-bold uppercase" disabled={ovrBusy} onclick={clearOverride}>Remove override</Button>{/if}
 						<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (ovr = null)}>Cancel</Button>
 					</div>
 				</div>
@@ -562,7 +558,7 @@
 			{/each}
 		</div>
 	{/if}
-	{#if form?.error && !importOpen && !batchDlg}<p class="border-2 border-destructive p-3 font-bold text-destructive" role="alert">{form.error}</p>{/if}
+	{#if form?.error && !importOpen}<p class="border-2 border-destructive p-3 font-bold text-destructive" role="alert">{form.error}</p>{/if}
 	{#if form?.imported}
 		<p class="border-2 border-border bg-card p-3 font-bold">
 			Imported {form.imported} {form.teamsImported ? `teams (${form.teamsImported.members} runners)` : 'participants'}.
@@ -760,17 +756,15 @@
 				<Input name="sort" type="number" step="1" placeholder="Order" title="Display order on every board and list (1 first). Blank = after the last." aria-label="Display order" class="h-11 w-28 border-2" />
 				<Button type="submit" class="h-11 font-bold uppercase">Add</Button>
 			</form>
-			{#if form?.batchAssigned !== undefined}<p class="border-2 border-border bg-card p-3 font-bold">{form.batchAssigned} runner(s) assigned.</p>{/if}
 			{#if data.categories.length > 1}
 				<div class="flex flex-wrap gap-2" role="tablist" aria-label="Category">
 					{#each data.categories as c (c.id)}
-						<button type="button" role="tab" aria-selected={c.id === catShown?.id} onclick={() => ((catSel = c.id), (catBatch = null), (catQ = ''))} class="h-11 border-2 border-border px-4 font-display text-2xl font-black uppercase {c.id === catShown?.id ? 'bg-primary text-primary-foreground' : 'bg-card'}">{c.name} ({c.n})</button>
+						<button type="button" role="tab" aria-selected={c.id === catShown?.id} onclick={() => (catSel = c.id)} class="h-11 border-2 border-border px-4 font-display text-2xl font-black uppercase {c.id === catShown?.id ? 'bg-primary text-primary-foreground' : 'bg-card'}">{c.name} ({c.n})</button>
 					{/each}
 				</div>
 			{/if}
 			<ul class="divide-y-2 divide-border border-2 border-border bg-card">
 				{#each catShown ? [catShown] : [] as c (c.id)}
-					{@const bs = data.batches.filter((b) => b.category_id === c.id)}
 					<li class="p-3">
 						<div class="flex flex-wrap items-center justify-between gap-3">
 							<span class="text-xl font-bold uppercase">{c.name} <span class="font-normal text-muted-foreground">({c.n})</span></span>
@@ -797,73 +791,6 @@
 									<option value="finish">First across the finish line</option>
 								</select>
 							</form>
-							<div class="flex flex-wrap gap-2">
-								<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (batchDlg = { kind: 'add', cat: c.id })}>Add batch</Button>
-								{#if bs.length}<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (batchDlg = { kind: 'assign', cat: c.id })}>Assign runners</Button>{/if}
-								{#if bs.length}<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => ((findQ = ''), (batchDlg = { kind: 'find', cat: c.id }))}>Find runner</Button>{/if}
-							</div>
-						</div>
-						<div class="mt-3 flex flex-wrap items-center justify-between gap-3">
-							{#if bs.length}
-								<div class="flex flex-wrap gap-2" role="tablist" aria-label="Batch">
-									{#each bs as b (b.id)}
-										<button type="button" role="tab" aria-selected={!catQ && b.id === batchShown?.id} onclick={() => ((catBatch = b.id), (catQ = ''))} class="h-11 border-2 border-border px-4 text-lg font-bold uppercase {!catQ && b.id === batchShown?.id ? 'bg-primary text-primary-foreground' : 'bg-card'}">
-											Batch {b.name} ({b.n})
-											{#if b.gun_ms}<span class="ml-1 text-start" title="Started">&#9679;</span>{/if}
-										</button>
-									{/each}
-									<button type="button" role="tab" aria-selected={!catQ && catBatch === 'none'} onclick={() => ((catBatch = 'none'), (catQ = ''))} class="h-11 border-2 border-border px-4 text-lg font-bold uppercase {!catQ && catBatch === 'none' ? 'bg-primary text-primary-foreground' : 'bg-card'}">Not in a batch ({catLoose.length})</button>
-								</div>
-							{:else}
-								<p class="text-muted-foreground">No batches. Everyone in this category starts together.</p>
-							{/if}
-							<Input bind:value={catQ} placeholder="Search {c.name} by bib or name" class="h-11 w-full border-2 sm:w-72" aria-label="Search runners in {c.name}" />
-						</div>
-						<div class="mt-3 border-2 border-border/15">
-							{#if catQ}
-								<p class="bg-accent/40 px-3 py-2 font-bold uppercase">{catRows.length} match{catRows.length === 1 ? '' : 'es'} in {c.name}</p>
-							{:else if batchShown}
-								{@const b = batchShown}
-								<div class="flex flex-wrap items-center justify-between gap-3 bg-accent/40 px-3 py-2">
-									<span class="font-bold uppercase">Batch {b.name} <span class="font-normal text-muted-foreground">({b.n})</span></span>
-									<div class="flex flex-wrap items-center gap-3">
-										{@render gunControls('batch', b.id, b.gun_ms, `${c.name} ${b.name}`)}
-										<form method="POST" action="?tab={tab}&/deleteBatch" use:enhance>
-											<input type="hidden" name="id" value={b.id} />
-											<Button type="button" onclick={(e) => confirmDeleteBatch(`${c.name} Batch ${b.name}`, b.n, !!b.gun_ms, e)} variant="outline" size="sm" class={small} title="Its runners go back to no batch">Delete</Button>
-										</form>
-									</div>
-								</div>
-							{/if}
-							<ul class="divide-y divide-border/15 px-3">
-								{#each catRows as p (p.id)}
-									{@const mine = bs.find((b) => b.id === p.batch_id)}
-									<li class="flex flex-wrap items-center justify-between gap-2 py-1">
-										<span>
-											<span class="font-bold">{p.bib}</span>
-											{p.name}
-											{#if catQ}<span class="ml-2 text-sm font-bold uppercase {mine ? '' : 'text-muted-foreground'}">{mine ? `Batch ${mine.name}` : 'Not in a batch'}</span>{/if}
-										</span>
-										{#if p.batch_id}
-											<form method="POST" action="?tab={tab}&/removeFromBatch" use:enhance>
-												<input type="hidden" name="id" value={p.id} />
-												<Button type="submit" variant="outline" size="sm" class={small} aria-label="Remove {p.bib} from their batch">Remove</Button>
-											</form>
-										{:else if bs.length}
-											<form method="POST" action="?tab={tab}&/assignBatch" use:enhance class="flex items-center gap-1">
-												<input type="hidden" name="category" value={c.id} />
-												<input type="hidden" name="bibs" value={p.bib} />
-												<select name="batch" class="h-9 border-2 border-border bg-card px-2 text-sm" aria-label="Batch for {p.bib}">
-													{#each bs as b}<option value={b.id}>{b.name}</option>{/each}
-												</select>
-												<Button type="submit" size="sm" class="font-bold uppercase">Assign</Button>
-											</form>
-										{/if}
-									</li>
-								{:else}
-									<li class="py-2 text-muted-foreground">{catQ ? 'No runner matches that.' : batchShown ? 'No runners assigned yet.' : 'Everyone is in a batch.'}</li>
-								{/each}
-							</ul>
 						</div>
 					</li>
 				{:else}
@@ -1065,15 +992,29 @@
 					<option value="checkpoint">Checkpoint</option>
 					<option value="finish">Finish</option>
 				</select>
+				<Input name="label" maxlength={60} placeholder="Label on the boards (optional), e.g. Wall ball" class="h-11 w-64 border-2" />
 				<Button type="submit" class="h-11 font-bold uppercase">Add</Button>
 			</form>
 			<ul class="divide-y-2 divide-border border-2 border-border bg-card">
 				{#each data.stations as s (s.id)}
 					{@const lk = linkOf(s.name)}
+					{#if stEdit === s.id}
+					<li class="p-3">
+						<form method="POST" action="?tab={tab}&/editStation" use:enhance={() => async ({ result, update }) => { await update({ reset: false }); if (result.type === 'success') stEdit = null; }} class="flex flex-wrap items-end gap-2">
+							<input type="hidden" name="id" value={s.id} />
+							<label class="block text-sm font-bold uppercase">Name <span class="font-normal normal-case text-muted-foreground">(same as in the station app)</span><Input name="name" value={s.name} required class="mt-1 h-11 min-w-56 border-2" /></label>
+							<label class="block text-sm font-bold uppercase">Kind<select name="kind" value={s.kind} class="mt-1 block h-11 border-2 border-border bg-card px-3"><option value="start">Start</option><option value="checkpoint">Checkpoint</option><option value="finish">Finish</option></select></label>
+							<label class="block text-sm font-bold uppercase">Label on the boards<Input name="label" value={s.label} maxlength={60} placeholder="e.g. Wall ball" class="mt-1 h-11 w-56 border-2" /></label>
+							<Button type="submit" class="h-11 font-bold uppercase">Save</Button>
+							<Button type="button" variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (stEdit = null)}>Cancel</Button>
+						</form>
+						<p class="mt-2 text-sm text-muted-foreground">Renaming: the station app must send the new name too, or its new reads land under "Reads that match no station". Reads already in keep counting.</p>
+					</li>
+					{:else}
 					<li class="flex items-center justify-between p-3">
 						<span class="flex items-center gap-3">
 							<span class="border-2 border-border px-2 font-bold text-white uppercase" style="background:{kindColor(s.kind)}">{s.kind}</span>
-							<span class="text-xl font-bold uppercase">{s.name}</span>
+							<span class="text-xl font-bold uppercase">{s.name}{#if s.label} <span class="font-normal normal-case">({s.label})</span>{/if}</span>
 							<span class="ml-2 inline-flex items-center gap-2 font-bold uppercase" title={linkWho(s.name)}><span class="inline-block size-4 border-2 border-border" style="background:{linkColor(lk)}"></span>{linkWords[lk]}{linkWho(s.name) ? ` · ${linkWho(s.name)}` : ''}</span>
 						</span>
 						<div class="flex items-center gap-2">
@@ -1086,12 +1027,14 @@
 									</form>
 								{/each}
 							{/if}
+							<Button type="button" variant="outline" size="sm" class={small} onclick={() => (stEdit = s.id)}>Edit</Button>
 							<form method="POST" action="?tab={tab}&/deleteStation" use:enhance>
 								<input type="hidden" name="id" value={s.id} />
 								<Button type="button" onclick={(e) => confirmSubmit('Delete station?', `Delete ${s.name}? It is taken out of every category's course.`, 'Delete', e)} variant="outline" size="sm" class={small}>Delete</Button>
 							</form>
 						</div>
 					</li>
+					{/if}
 				{/each}
 			</ul>
 			{#if form?.coursesSaved}<p class="border-2 border-border bg-card p-3 font-bold">Courses saved.</p>{/if}
@@ -1285,7 +1228,7 @@
 					{#if isRes}
 						<Table.Root>
 							<Table.Header>
-								<Table.Row>{#each ['Rank', 'Bib', 'Name', 'Gender', 'Age', 'Elapsed', 'Penalty', 'Wait', 'Total', ''] as h}<Table.Head class="font-bold tracking-wide uppercase">{h}</Table.Head>{/each}</Table.Row>
+								<Table.Row>{#each ['Rank', 'Bib', 'Name', 'Gender', 'Age', 'Elapsed', 'Penalty', 'Wait', 'Total'] as h}<Table.Head class="font-bold tracking-wide uppercase">{h}</Table.Head>{/each}</Table.Row>
 							</Table.Header>
 							<Table.Body>
 								{#each c.rows as r (r.bib)}
@@ -1299,19 +1242,9 @@
 											<Table.Cell class="tabular-nums {r.penalty ? 'font-bold text-destructive' : 'text-muted-foreground'}">{r.penalty ? '+' + fmt(r.penalty) : '—'}</Table.Cell>
 											<Table.Cell class="tabular-nums {r.wait ? 'font-bold text-start' : 'text-muted-foreground'}">{r.wait ? '−' + fmt(r.wait) : '—'}</Table.Cell>
 											<Table.Cell class="font-bold tabular-nums">{fmt(r.time!)}</Table.Cell>
-										<Table.Cell class="print:hidden">
-											{#if r.overridden}
-												{@const o = overrideOf(r.bib)}
-												<span class="mr-2 border-2 border-destructive px-1 text-sm font-bold text-destructive uppercase" title={o ? `${o.reason} — ${o.by}` : ''}>Override</span>
-												{#if o?.has_photo}<a class="mr-2 underline" href="/admin/{data.event.slug}/override-photo/{r.bib}" target="_blank" rel="noopener">Photo</a>{/if}
-												<form method="POST" action="?tab={tab}&/clearFinishOverride" use:enhance class="inline"><input type="hidden" name="bib" value={r.bib} /><button class="underline">Remove</button></form>
-											{:else}
-												<button type="button" class="underline" onclick={() => openOverride(r)}>Override</button>
-											{/if}
-										</Table.Cell>
 									</Table.Row>
 								{:else}
-									<Table.Row><Table.Cell colspan={10} class="p-4 text-muted-foreground">No finishers yet.</Table.Cell></Table.Row>
+									<Table.Row><Table.Cell colspan={9} class="p-4 text-muted-foreground">No finishers yet.</Table.Cell></Table.Row>
 								{/each}
 							</Table.Body>
 						</Table.Root>
@@ -1905,67 +1838,6 @@
 		{/if}
 
 	{@render overridePanel()}
-
-	<Dialog.Root open={batchDlg !== null} onOpenChange={(o) => !o && (batchDlg = null)}>
-		<Dialog.Content class="border-2 border-border sm:max-w-md">
-			{#if batchDlg && dlgCat}
-				<Dialog.Header>
-					<Dialog.Title class="font-display text-4xl leading-[0.85] font-black uppercase">{batchDlg.kind === 'add' ? 'Add batch' : batchDlg.kind === 'find' ? 'Find runner' : 'Assign runners'}</Dialog.Title>
-					<Dialog.Description>{dlgCat.name}</Dialog.Description>
-				</Dialog.Header>
-				{#if form?.error}<p class="border-2 border-destructive p-3 font-bold text-destructive" role="alert">{form.error}</p>{/if}
-				{#if batchDlg.kind === 'add'}
-					<form method="POST" action="?tab={tab}&/addBatch" use:enhance={batchEnhance} class="space-y-4">
-						<input type="hidden" name="category" value={batchDlg.cat} />
-						<div><Label class={lbl} for="bn">Batch name</Label><Input id="bn" name="name" placeholder="e.g. Batch 1" class="h-11 border-2" required /></div>
-						<Button type="submit" class="h-11 w-full font-bold uppercase">Add batch</Button>
-					</form>
-				{:else if batchDlg.kind === 'find'}
-					<div class="space-y-3">
-						<div><Label class={lbl} for="fq">Bib or name</Label><Input id="fq" bind:value={findQ} class="h-11 border-2" autocomplete="off" /></div>
-						<ul class="max-h-72 divide-y-2 divide-border/15 overflow-y-auto">
-							{#each found as p (p.id)}
-								{@const mine = dlgBatches.find((b) => b.id === p.batch_id)}
-								<li class="flex flex-wrap items-center justify-between gap-2 py-2">
-									<span><span class="font-bold">{p.bib}</span> {p.name}<br /><span class="text-sm font-bold uppercase {mine ? '' : 'text-muted-foreground'}">{mine ? `Batch ${mine.name}` : 'Not assigned'}</span></span>
-									{#if mine}
-										<form method="POST" action="?tab={tab}&/removeFromBatch" use:enhance>
-											<input type="hidden" name="id" value={p.id} />
-											<Button type="submit" variant="outline" size="sm" class={small}>Remove</Button>
-										</form>
-									{:else}
-										<form method="POST" action="?tab={tab}&/assignBatch" use:enhance class="flex items-center gap-1">
-											<input type="hidden" name="category" value={batchDlg.cat} />
-											<input type="hidden" name="bibs" value={p.bib} />
-											<select name="batch" class="h-9 border-2 border-border bg-card px-2 text-sm" aria-label="Batch for {p.bib}">
-												{#each dlgBatches as b}<option value={b.id}>{b.name}</option>{/each}
-											</select>
-											<Button type="submit" size="sm" class="font-bold uppercase">Assign</Button>
-										</form>
-									{/if}
-								</li>
-							{:else}
-								<li class="py-2 text-muted-foreground">{findQ.trim() ? 'No runner in this category matches.' : 'Type a bib or name.'}</li>
-							{/each}
-						</ul>
-					</div>
-				{:else}
-					<form method="POST" action="?tab={tab}&/assignBatch" use:enhance={batchEnhance} class="space-y-4">
-						<input type="hidden" name="category" value={batchDlg.cat} />
-						<div>
-							<Label class={lbl} for="ab">Assign to</Label>
-							<select id="ab" name="batch" class={field}>
-								{#each dlgBatches as b}<option value={b.id}>{b.name}</option>{/each}
-								<option value="">No batch</option>
-							</select>
-						</div>
-						<div><Label class={lbl} for="ar">Bibs (e.g. 101-150, 160)</Label><Input id="ar" name="bibs" class="h-11 border-2" required /></div>
-						<Button type="submit" class="h-11 w-full font-bold uppercase">Assign</Button>
-					</form>
-				{/if}
-			{/if}
-		</Dialog.Content>
-	</Dialog.Root>
 
 	<Dialog.Root bind:open={importOpen}>
 		<Dialog.Content class="max-h-[90vh] overflow-y-auto border-2 border-border sm:max-w-3xl">

@@ -1,11 +1,11 @@
-import { q } from './db';
+import { q, STATION_SHOWN } from './db';
 import { buildTrail, type TrailRead } from '$lib/readtrail';
 import { MATCH } from './stationdata';
 
 /** Every runner's read trail for an event (the Reports page and its CSV share this). Reads without a bib are returned apart. */
 export async function loadTrails(eventId: number) {
 	const [stations, people, courses, reads] = await Promise.all([
-		q<{ id: number; name: string; kind: string }>('select id, name, kind from stations where event_id=$1 order by ord, id', [eventId]),
+		q<{ id: number; name: string; kind: string }>(`select id, ${STATION_SHOWN} as name, kind from stations where event_id=$1 order by ord, id`, [eventId]),
 		q<{ bib: string; name: string; category_id: number | null; category: string | null }>(
 			'select p.bib, p.name, p.category_id, c.name as category from participants p left join categories c on c.id=p.category_id where p.event_id=$1 order by p.bib',
 			[eventId]

@@ -16,7 +16,8 @@
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { toast } from 'svelte-sonner';
 
-	type Station = { id: number; name: string; kind: string; ord: number };
+	type Station = { id: number; name: string; label?: string; kind: string; ord: number };
+	const shown = (s: Station) => (s.label ? `${s.name} (${s.label})` : s.name);
 	type Category = { id: number; name: string; gun_ms: number | null };
 	type Course = { category_id: number; station_id: number };
 	// at = first IN, out_at = first OUT at that station; either can be null
@@ -832,7 +833,7 @@
 			<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
 				{#each board.stations.filter((s) => s.kind !== 'start') as s (s.id)}
 					<button type="button" onclick={() => pickStation(s.id)} class="{cardCls} bg-card">
-						<span class="font-display text-2xl font-black uppercase">{s.name}</span>
+						<span class="font-display text-2xl font-black uppercase">{shown(s)}</span>
 						<span class="uppercase text-muted-foreground">{s.kind}</span>
 					</button>
 				{/each}
@@ -845,7 +846,7 @@
 			     where you are, whether the phone is connected, the menu, search and filter -->
 			<div class="sticky top-0 z-10 -mt-3 {bleedX} space-y-2 border-b-2 border-border bg-background pt-[max(0.75rem,env(safe-area-inset-top))] pb-3 {padX} short:static">
 				<div class="flex items-center gap-2">
-					<span class="min-w-0 truncate font-display text-2xl leading-none font-black uppercase sm:text-3xl">{station.name}</span>
+					<span class="min-w-0 truncate font-display text-2xl leading-none font-black uppercase sm:text-3xl">{shown(station)}</span>
 					<span class="shrink-0 font-display text-base font-black sm:text-xl" title="Philippine time">{clock(now)}</span>
 					<span class="ml-auto min-w-0 truncate border-2 border-border px-1.5 py-1 text-xs font-bold uppercase sm:px-2 sm:text-sm {status.cls}" role="status">&#9679; {status.text}</span>
 					<button type="button" class="size-10 shrink-0 border-2 border-border bg-card text-2xl font-black touch-manipulation sm:size-11" aria-label="Menu" onclick={() => (menuOpen = true)}>&#9776;</button>
@@ -882,7 +883,7 @@
 				<div class="flex items-center justify-between gap-3 border-2 border-border p-3 {a.done ? 'bg-primary text-primary-foreground' : 'bg-start text-background'}" role="status">
 					<span class="font-display text-xl font-black uppercase sm:text-2xl">
 						{#if a.done}
-							&#10003; {a.cat} Batch {a.b.name} done &mdash; all {a.n} through {station.name}, last {clock(a.last ?? 0)}
+							&#10003; {a.cat} Batch {a.b.name} done &mdash; all {a.n} through {shown(station)}, last {clock(a.last ?? 0)}
 						{:else}
 							&#9679; {a.cat} Batch {a.b.name} is go &mdash; gun {clock(a.b.gun_ms ?? 0)} &middot; {hms(now - (a.b.gun_ms ?? now))}
 						{/if}
@@ -966,7 +967,7 @@
 	<Dialog.Content>
 		<Dialog.Header>
 			<Dialog.Title class="font-display text-3xl font-black uppercase">Menu</Dialog.Title>
-			<Dialog.Description>{name}{station ? ` · ${station.name}` : ''}</Dialog.Description>
+			<Dialog.Description>{name}{station ? ` · ${shown(station)}` : ''}</Dialog.Description>
 		</Dialog.Header>
 		<p class="font-bold uppercase">Tap once = <span class="border-2 border-border bg-start px-1 text-background">In</span> &middot; Tap again = <span class="border-2 border-border bg-primary px-1 text-primary-foreground">Out</span></p>
 		<div class="grid gap-2">

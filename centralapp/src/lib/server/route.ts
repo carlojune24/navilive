@@ -1,4 +1,4 @@
-import { q } from './db';
+import { q, STATION_SHOWN } from './db';
 import { loadResults } from './live';
 import { isTrack, type Track } from '$lib/gpx';
 
@@ -21,7 +21,7 @@ export async function loadRoute(slug: string, catId?: number | null) {
 	if (!isTrack(row?.gpx)) return empty;
 	const track: Track = row.gpx;
 	const [rows, kms, res] = await Promise.all([
-		q<{ id: number; name: string; kind: string; services: string[] }>('select id, name, kind, services from stations where event_id=$1 order by ord, id', [ev.id]),
+		q<{ id: number; name: string; kind: string; services: string[] }>(`select id, ${STATION_SHOWN} as name, kind, services from stations where event_id=$1 order by ord, id`, [ev.id]),
 		q<{ station_id: number; km: string }>('select station_id, km from category_station_km where category_id=$1', [chosen.id]),
 		loadResults(slug, 'gun')
 	]);

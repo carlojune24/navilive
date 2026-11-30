@@ -10,3 +10,6 @@ pg.types.setTypeParser(20, (v) => Number(v));
 export async function q<T extends pg.QueryResultRow = any>(sql: string, params: unknown[] = []) {
 	return (await pool.query<T>(sql, params)).rows;
 }
+
+/** a station's name as the boards show it: "Finish (Wall ball)" when it has a label */
+export const STATION_SHOWN = `name || case when label <> '' then ' (' || label || ')' else '' end`;
