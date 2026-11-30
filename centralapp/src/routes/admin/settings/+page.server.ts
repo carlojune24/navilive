@@ -11,7 +11,7 @@ export const load = async () => {
 	const set = await q<{ key: string; v: string }>("select key, case when key='logo' then md5(value) else value end as v from app_settings where key in ('logo','board_theme')");
 	return { logoV: set.find((s) => s.key === 'logo')?.v ?? null, theme: set.find((s) => s.key === 'board_theme')?.v ?? 'default' };
 };
-const THEMES = ['default', 'grit'] as const;
+const THEMES = ['default', 'grit', 'garage'] as const;
 
 export const actions = {
 	change: async ({ request, cookies, getClientAddress }) => {

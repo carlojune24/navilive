@@ -121,3 +121,41 @@
 	color: #fff;
 	text-shadow: 0 0 18px rgb(57 255 20 / 0.35);
 }
+
+/* Garage live board theme: black, signal red, silver (the Grit Rush × Garage poster) */
+:root:has(.theme-garage) {
+	--background: #0b0b0c;
+	--foreground: #f2f2f2;
+	--card: #161618;
+	--card-foreground: #f2f2f2;
+	--popover: #161618;
+	--popover-foreground: #f2f2f2;
+	--primary: #e10600;
+	--primary-foreground: #ffffff;
+	--secondary: #2a0505;
+	--secondary-foreground: #f2f2f2;
+	--muted: #161618;
+	--muted-foreground: #a6a6a6; /* the poster's silver; readable on black */
+	--accent: #7a0a0a;
+	--accent-foreground: #ffffff;
+	--destructive: #ff4d4d;
+	--border: #5c0b0b;
+	--input: #5c0b0b;
+	--ring: #e10600;
+	--start: #22c55e; /* kept green: start/released must not read as the red of an error or a finish */
+	--checkpoint: #f59e0b;
+	--finish: #ff4d4d;
+	--fresh: #7a0a0a;
+}
+.theme-garage {
+	/* the poster's blurred red glow behind the board */
+	background-image: radial-gradient(ellipse at 85% 10%, rgb(225 6 0 / 0.22), transparent 55%), radial-gradient(ellipse at 10% 90%, rgb(225 6 0 / 0.12), transparent 50%);
+	background-attachment: fixed;
+}
+.theme-garage .font-display {
+	font-style: italic;
+}
+.theme-garage h1 {
+	color: #fff;
+	text-shadow: 0 0 22px rgb(225 6 0 / 0.55);
+}
