@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyLocal, batchState, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, stampShift, marshalBeat, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
+import { applyLocal, batchState, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, stampShift, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
 import { defaultCourse } from './progress';
 import { parseHeartbeat } from './heartbeat';
 
@@ -214,5 +214,25 @@ describe('marshalBeat', () => {
 	});
 	it('before a station is picked it reports no station', () => {
 		expect(parseHeartbeat(marshalBeat({ deviceId: 'M-1', name: 'Ana Cruz', station: null, pending: 0, lastTapMs: null, nowMs: 1 }))?.stations).toEqual([]);
+	});
+});
+
+describe('marshal wait', () => {
+	it('parseWaitCfg: defaults for anything missing or out of range', () => {
+		expect(parseWaitCfg(null)).toEqual({ lockS: 5, graceS: 10, count: 'after' });
+		expect(parseWaitCfg('not json')).toEqual({ lockS: 5, graceS: 10, count: 'after' });
+		expect(parseWaitCfg('{"lockS":3,"graceS":20,"count":"all"}')).toEqual({ lockS: 3, graceS: 20, count: 'all' });
+		expect(parseWaitCfg({ lockS: -1, graceS: 9999, count: 'x' })).toEqual({ lockS: 5, graceS: 10, count: 'after' });
+	});
+	it("waitCredit 'after': only the time past lock + grace", () => {
+		const cfg = { lockS: 5, graceS: 10, count: 'after' as const };
+		expect(waitCredit(0, 40_000, cfg)).toBe(25_000);
+		expect(waitCredit(0, 12_000, cfg)).toBe(0);
+		expect(waitCredit(0, 15_000, cfg)).toBe(0);
+	});
+	it("waitCredit 'all': the whole wait once past lock + grace", () => {
+		const cfg = { lockS: 5, graceS: 10, count: 'all' as const };
+		expect(waitCredit(0, 40_000, cfg)).toBe(40_000);
+		expect(waitCredit(0, 15_000, cfg)).toBe(0);
 	});
 });

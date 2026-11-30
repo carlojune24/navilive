@@ -1635,7 +1635,7 @@
 								<Table.Cell>{r.station ?? '—'}</Table.Cell>
 								<Table.Cell class="font-display text-2xl font-black">{r.bib ?? '?'}</Table.Cell>
 								<Table.Cell>{r.name || (r.bib ? '—' : r.tag)}</Table.Cell>
-								<Table.Cell><b class={r.source === 'rfid' ? 'text-muted-foreground' : ''}>{sourceLabel(r.source)}</b>{#if r.is_out}<b class="ml-1 border-2 border-border px-1" title="The marshal's second tap: the runner checked out of this station">OUT</b>{/if}{#if r.device_id && !['MANUAL', 'MANUAL-CENTRAL'].includes(r.device_id)}<span class="block text-xs text-muted-foreground">{r.device_id}</span>{/if}</Table.Cell>
+								<Table.Cell><b class={r.source === 'rfid' ? 'text-muted-foreground' : ''}>{sourceLabel(r.source)}</b>{#if r.is_out}<b class="ml-1 border-2 border-border px-1" title="The marshal's second tap: the runner checked out of this station">OUT</b>{/if} {#if r.is_wait}<b class="ml-1 border-2 border-border px-1" title="Marshal WAIT: the runner queued here; the IN after it ends the wait">WAIT</b>{/if}{#if r.device_id && !['MANUAL', 'MANUAL-CENTRAL'].includes(r.device_id)}<span class="block text-xs text-muted-foreground">{r.device_id}</span>{/if}</Table.Cell>
 								<Table.Cell class="text-right">
 									<form method="POST" action="?tab={tab}&/voidRead" use:enhance class="inline">
 										<input type="hidden" name="id" value={r.id} />

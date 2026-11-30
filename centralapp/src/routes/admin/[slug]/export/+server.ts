@@ -19,7 +19,7 @@ export const GET = async ({ params, url }) => {
 		const [ev] = await q<{ id: number }>('select id from events where slug=$1', [params.slug]);
 		if (!ev) error(404, 'Event not found');
 		const reads = await q(
-			`select r.read_at_ms, s.name as station, coalesce(r.bib, p.bib) as bib, p.name, r.tag, r.device_id, r.source, r.is_out, r.voided
+			`select r.read_at_ms, s.name as station, coalesce(r.bib, p.bib) as bib, p.name, r.tag, r.device_id, r.source, r.is_out, r.is_wait, r.voided
 			 from reads r left join stations s on s.id=r.station_id
 			 left join participants p on ${MATCH}
 			 where r.event_id=$1 order by r.read_at_ms, r.id`,
@@ -27,7 +27,7 @@ export const GET = async ({ params, url }) => {
 		);
 		rows = [
 			['time_iso', 'time_ms', 'station', 'bib', 'name', 'tag', 'device', 'source', 'in_out', 'voided'],
-			...reads.map((r) => [new Date(r.read_at_ms).toISOString(), r.read_at_ms, r.station, r.bib, r.name, r.tag, r.device_id, SOURCE_LABEL[r.source as keyof typeof SOURCE_LABEL] ?? r.source, r.is_out ? 'out' : 'in', r.voided ? 'yes' : ''])
+			...reads.map((r) => [new Date(r.read_at_ms).toISOString(), r.read_at_ms, r.station, r.bib, r.name, r.tag, r.device_id, SOURCE_LABEL[r.source as keyof typeof SOURCE_LABEL] ?? r.source, r.is_out ? 'out' : r.is_wait ? 'wait' : 'in', r.voided ? 'yes' : ''])
 		];
 		name = 'reads';
 	} else if (kind === 'trail') {

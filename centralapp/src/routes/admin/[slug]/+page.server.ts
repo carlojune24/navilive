@@ -50,7 +50,7 @@ export const load = async ({ params, url }) => {
 		q('select p.id, p.bib, p.name, p.tag, p.gender, p.age, p.category_id, p.batch_id, p.penalty_ms::float8 as penalty_ms, p.penalty_note, p.wait_ms::float8 as wait_ms, p.wait_note, p.release, c.name as category, (select (extract(epoch from ph.updated_at)*1000)::bigint from participant_photos ph where ph.participant_id=p.id) as photo, (select coalesce(json_agg(json_build_object(\'id\', m.id, \'name\', m.name, \'gender\', m.gender, \'age\', m.age, \'tag\', m.tag) order by m.leg, m.id), \'[]\') from team_members m where m.participant_id=p.id) as members from participants p left join categories c on c.id=p.category_id where p.event_id=$1 order by p.bib', [e.id]),
 		q('select id, name, kind, ord, services from stations where event_id=$1 order by ord, id', [e.id]),
 		q(
-			`select r.id, r.read_at_ms, r.tag, r.device_id, r.source, r.voided, r.is_out, s.name as station,
+			`select r.id, r.read_at_ms, r.tag, r.device_id, r.source, r.voided, r.is_out, r.is_wait, s.name as station,
 			        coalesce(r.bib, p.bib) as bib, p.name
 			 from reads r left join stations s on s.id=r.station_id
 			 left join participants p on ${MATCH}

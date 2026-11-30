@@ -154,3 +154,31 @@ export function marshalBeat(o: { deviceId: string; name: string; station: { name
 		stations: o.station ? [{ name: o.station.name, kind: o.station.kind, readers_total: 0, readers_online: 0, last_read_ms: o.lastTapMs, pending: o.pending }] : []
 	};
 }
+
+/**
+ * How a marshal's WAIT turns into time taken off the total (Admin → Settings → Marshal wait time). After the WAIT tap
+ * the card is locked for lockS (no double tap), then a graceS countdown runs: an IN within lock + grace is no wait at all.
+ * Past that, 'after' counts only the time beyond lock + grace; 'all' counts it from the WAIT tap.
+ */
+export type WaitCfg = { lockS: number; graceS: number; count: 'after' | 'all' };
+export const WAIT_DEFAULTS: WaitCfg = { lockS: 5, graceS: 10, count: 'after' };
+
+/** The stored setting (JSON text or an object), with the defaults for anything missing or out of range. */
+export function parseWaitCfg(raw: unknown): WaitCfg {
+	let o: Record<string, unknown> = {};
+	try {
+		o = typeof raw === 'string' ? JSON.parse(raw) : raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {};
+	} catch {
+		/* bad JSON: defaults */
+	}
+	const secs = (v: unknown, max: number, d: number) => (typeof v === 'number' && Number.isInteger(v) && v >= 0 && v <= max ? v : d);
+	return { lockS: secs(o.lockS, 60, WAIT_DEFAULTS.lockS), graceS: secs(o.graceS, 300, WAIT_DEFAULTS.graceS), count: o.count === 'all' ? 'all' : 'after' };
+}
+
+/** ms of wait credited between a WAIT tap and the IN that followed it. */
+export function waitCredit(waitAt: number, inAt: number, cfg: WaitCfg) {
+	const waited = inAt - waitAt;
+	const free = (cfg.lockS + cfg.graceS) * 1000;
+	if (!(waited > free)) return 0;
+	return cfg.count === 'all' ? waited : waited - free;
+}

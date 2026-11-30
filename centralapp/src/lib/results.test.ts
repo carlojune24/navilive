@@ -267,3 +267,31 @@ describe('marshal OUT taps', () => {
 		expect(c.progress.find((p) => p.bib === '102')?.at[1]).toBeNull();
 	});
 });
+
+describe('marshal WAIT', () => {
+	// 102 queues at Half: WAIT at 400 s, IN at 440 s (40 s later), OUT at 470 s
+	const withWait: R[] = [...rs, { pid: 2, station_id: 2, read_at_ms: 400000, wait: true }, { pid: 2, station_id: 2, read_at_ms: 440000 }, { pid: 2, station_id: 2, read_at_ms: 470000, out: true }];
+	const b = (cats_ = cats, reads = withWait, cfg?: Parameters<typeof computeResults>[8]) => computeResults(cats_, ps, st, reads, 'own', undefined, undefined, [], cfg)[0];
+	it('the WAIT is the arrival (split); the time past lock + grace comes off the total', () => {
+		const c = b();
+		const r = c.rows.find((x) => x.bib === '102')!;
+		expect(r.splits).toEqual([{ station: 'Half', elapsed: 339000, dwell: 30000 }]); // dwell runs from the IN, not the WAIT
+		expect(r.wait).toBe(25000); // 40 s - (5 s lock + 10 s grace)
+		expect(r.time).toBe(580000 - 25000);
+		expect(c.progress.find((p) => p.bib === '102')?.waits).toEqual([null, 25000, null]);
+	});
+	it('IN within the grace: no wait', () => {
+		const quick: R[] = [...rs, { pid: 2, station_id: 2, read_at_ms: 400000, wait: true }, { pid: 2, station_id: 2, read_at_ms: 412000 }];
+		const r = b(cats, quick).rows.find((x) => x.bib === '102')!;
+		expect(r.wait).toBeUndefined();
+		expect(r.time).toBe(580000);
+	});
+	it("the Settings rule applies: 'all' counts the whole wait", () => {
+		const r = b(cats, withWait, { lockS: 5, graceS: 10, count: 'all' }).rows.find((x) => x.bib === '102')!;
+		expect(r.wait).toBe(40000);
+	});
+	it("adds to the organizer's hand-set wait", () => {
+		const c = computeResults(cats, ps.map((p) => (p.bib === '102' ? { ...p, waitMs: 60000 } : p)), st, withWait, 'own')[0];
+		expect(c.rows.find((x) => x.bib === '102')!.wait).toBe(85000);
+	});
+});

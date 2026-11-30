@@ -15,7 +15,7 @@ export async function loadTrails(eventId: number) {
 			[eventId]
 		),
 		q<TrailRead & { bib: string | null }>(
-			`select r.id, coalesce(r.bib, p.bib) as bib, r.station_id, r.read_at_ms::float8 as read_at_ms, (extract(epoch from r.ingested_at)*1000)::float8 as ingested_ms, r.device_id, r.source, r.voided, r.is_out as out, k.label as key_label
+			`select r.id, coalesce(r.bib, p.bib) as bib, r.station_id, r.read_at_ms::float8 as read_at_ms, (extract(epoch from r.ingested_at)*1000)::float8 as ingested_ms, r.device_id, r.source, r.voided, r.is_out as out, r.is_wait as wait, k.label as key_label
 			 from reads r left join station_keys k on k.id=r.key_id
 			 left join participants p on ${MATCH}
 			 where r.event_id=$1 order by r.read_at_ms, r.id`,

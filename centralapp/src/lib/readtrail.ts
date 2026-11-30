@@ -1,6 +1,6 @@
 // One runner's read trail along their course: every read (voided ones too), which one counts, and what looks wrong.
 export type Source = 'rfid' | 'station_manual' | 'admin_manual' | 'marshal';
-export type TrailRead = { id: number; station_id: number | null; read_at_ms: number; ingested_ms: number | null; device_id: string; source: Source; voided: boolean; key_label?: string | null; out?: boolean }; // out: a marshal OUT tap
+export type TrailRead = { id: number; station_id: number | null; read_at_ms: number; ingested_ms: number | null; device_id: string; source: Source; voided: boolean; key_label?: string | null; out?: boolean; wait?: boolean }; // out / wait: a marshal OUT or WAIT tap
 /** rfid = only the reader saw them, hand = only a person tapped/typed them, both = either way, none = no live read */
 export type Coverage = 'rfid' | 'hand' | 'both' | 'none';
 export type Slot = { station_id: number; reads: TrailRead[]; counted: TrailRead | null; by: Source[]; coverage: Coverage };
@@ -29,7 +29,8 @@ export function buildTrail(course: number[], reads: TrailRead[]): Trail {
 	const times = slots.flatMap((s) => (s.counted ? [s.counted.read_at_ms] : []));
 	if (times.some((t, i) => i && t < times[i - 1])) flags.push('order');
 	if (times.some((t, i) => i && t >= times[i - 1] && t - times[i - 1] < FAST_SPLIT_MS)) flags.push('fast');
-	if (slots.some((s) => s.reads.filter((r) => !r.voided && !r.out).length > 1)) flags.push('duplicate');
+	// a marshal WAIT and the IN that ended it are one arrival, not a duplicate
+	if (slots.some((s) => s.reads.filter((r) => !r.voided && !r.out && !r.wait).length > 1)) flags.push('duplicate');
 	if (slots.some((s) => s.counted && isManual(s.counted.source))) flags.push('manual');
 	// shortcut: a station with no reader at all (a marshal checkpoint) also shows as hand only; add a per-station "has reader" flag if that is noisy
 	if (slots.some((s) => s.coverage === 'hand')) flags.push('miss');

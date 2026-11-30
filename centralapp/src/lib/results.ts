@@ -1,6 +1,7 @@
 // Pure ranking logic: no DB, so it is unit-tested. The server feeds it rows.
 import { DEFAULT_BRACKETS, DEFAULT_CONFIG, resolveOptions, type CategoryOptions } from './awardcfg';
 import { buildProgress, resolveCourse, type CourseStation, type Person, type ProgressRow } from './progress';
+import { WAIT_DEFAULTS, waitCredit, type WaitCfg } from './marshal';
 
 export type { CourseStation, ProgressRow } from './progress';
 
@@ -24,7 +25,8 @@ export type P = {
 };
 export type S = { id: number; name: string; kind: string; ord: number };
 // out: a marshal OUT tap (the runner checked out of the station). Timing never uses it; it only gives the time spent there
-export type R = { pid: number; station_id: number; read_at_ms: number; device_id?: string; source?: string; out?: boolean };
+// wait: a marshal WAIT tap (the runner queued at the station); it is their arrival there, and the IN after it ends the wait
+export type R = { pid: number; station_id: number; read_at_ms: number; device_id?: string; source?: string; out?: boolean; wait?: boolean };
 export type Split = { station: string; elapsed: number; dwell?: number }; // dwell: ms from IN to OUT at that checkpoint
 export type Row = {
 	rank: number | null;
@@ -165,7 +167,9 @@ export function computeResults(
 	/** station ids a category passes, in order; nothing configured = every station (start, checkpoints, finish) */
 	courseFor: (categoryId: number) => number[] | null | undefined = () => null,
 	/** a runner in a batch is timed from the batch's own gun start; null gun_ms = batch not started */
-	batches: { id: number; gun_ms: number | null }[] = []
+	batches: { id: number; gun_ms: number | null }[] = [],
+	/** the marshal WAIT rule (Settings): how much of a WAIT→IN gap is taken off the total */
+	waitCfg: WaitCfg = WAIT_DEFAULTS
 ): Cat[] {
 	const kind = new Map(stations.map((s) => [s.id, s]));
 	const byP = new Map<number, R[]>(); // every read but the OUTs: all the timing below works on these
@@ -201,7 +205,7 @@ export function computeResults(
 			const members = ps.filter((p) => (p.category_id ?? 0) === cat.id);
 			const course = resolveCourse(stations, courseFor(cat.id));
 			const inCourse = new Set(course.map((s) => s.id));
-			const track = new Map<string, Pick<Person, 'start' | 'first' | 'by' | 'src' | 'dwell'>>(); // per runner, for the progress view
+			const track = new Map<string, Pick<Person, 'start' | 'first' | 'by' | 'src' | 'dwell' | 'waits'>>(); // per runner, for the progress view
 			let noStart = 0;
 			let badStart = 0;
 			const crossed = new Set<string>(); // has a finish read (or override), whatever the start says
@@ -226,7 +230,19 @@ export function computeResults(
 				if (start !== null && !timed && (p.finishOverride ?? anyTime.at) !== null) badStart++;
 				const finishAt = timed ? rawFinish : null;
 				const penalty = Math.max(0, Number(p.penaltyMs) || 0);
-				const wait = Math.max(0, Number(p.waitMs) || 0);
+				// marshal WAITs: per station, the first WAIT read is the arrival (a read like any other, so the split), and the first
+				// other read at or after it is the IN that ended the wait. What the rule counts of the gap comes off the total,
+				// on top of the wait the organizer set by hand
+				const waitAt = new Map<number, number>();
+				for (const r of all) if (r.wait) waitAt.set(r.station_id, Math.min(waitAt.get(r.station_id) ?? Infinity, r.read_at_ms));
+				const inAt = new Map<number, number>(); // where the runner went in: dwell (time at the CP) runs from here
+				for (const r of all) if (!r.wait && r.read_at_ms >= (waitAt.get(r.station_id) ?? -Infinity)) inAt.set(r.station_id, Math.min(inAt.get(r.station_id) ?? Infinity, r.read_at_ms));
+				const waits = new Map<number, number>();
+				for (const [id, w] of waitAt) {
+					const credit = inAt.has(id) ? waitCredit(w, inAt.get(id)!, waitCfg) : 0;
+					if (credit) waits.set(id, credit);
+				}
+				const wait = Math.max(0, Number(p.waitMs) || 0) + [...waits.values()].reduce((a, b) => a + b, 0);
 				const first = new Map<number, number>();
 				const by = new Map<number, string>();
 				const src = new Map<number, string>(); // how that same first read got in: rfid, marshal, station_manual, admin_manual
@@ -245,13 +261,13 @@ export function computeResults(
 							by.set(id, 'Override');
 							src.set(id, 'override');
 						}
-				// time spent at a checkpoint: its first OUT after the IN that counts there
+				// time spent at a checkpoint: its first OUT after the IN (after a WAIT, the IN that ended it, not the arrival)
 				const dwell = new Map<number, number>();
 				for (const r of outP.get(p.id) ?? []) {
-					const at = first.get(r.station_id);
+					const at = inAt.get(r.station_id) ?? first.get(r.station_id);
 					if (at !== undefined && r.read_at_ms >= at && kind.get(r.station_id)?.kind === 'checkpoint') dwell.set(r.station_id, Math.min(dwell.get(r.station_id) ?? Infinity, r.read_at_ms - at));
 				}
-				track.set(p.bib, { start, first, by, src, dwell });
+				track.set(p.bib, { start, first, by, src, dwell, waits });
 				const seen = new Map<number, number>();
 				for (const r of all)
 					if (start !== null && r.read_at_ms > start && kind.get(r.station_id)?.kind === 'checkpoint' && inCourse.has(r.station_id)) seen.set(r.station_id, Math.min(seen.get(r.station_id) ?? Infinity, r.read_at_ms));
@@ -286,7 +302,7 @@ export function computeResults(
 			const timeOf = new Map(done.map((r) => [r.bib, r.time]));
 			const progress = buildProgress(
 				course,
-				members.map((p) => ({ bib: p.bib, name: p.name, start: track.get(p.bib)!.start, first: track.get(p.bib)!.first, by: track.get(p.bib)!.by, src: track.get(p.bib)!.src, dwell: track.get(p.bib)!.dwell, finished: rankOf.has(p.bib) || crossed.has(p.bib), rank: rankOf.get(p.bib) ?? null, time: timeOf.get(p.bib) ?? null, division: divisionOf(p), penalty: Math.max(0, Number(p.penaltyMs) || 0), wait: Math.max(0, Number(p.waitMs) || 0) }))
+				members.map((p) => ({ bib: p.bib, name: p.name, start: track.get(p.bib)!.start, first: track.get(p.bib)!.first, by: track.get(p.bib)!.by, src: track.get(p.bib)!.src, dwell: track.get(p.bib)!.dwell, waits: track.get(p.bib)!.waits, finished: rankOf.has(p.bib) || crossed.has(p.bib), rank: rankOf.get(p.bib) ?? null, time: timeOf.get(p.bib) ?? null, division: divisionOf(p), penalty: Math.max(0, Number(p.penaltyMs) || 0), wait: Math.max(0, Number(p.waitMs) || 0) + [...(track.get(p.bib)!.waits?.values() ?? [])].reduce((a, b) => a + b, 0) }))
 			);
 			return { id: cat.id, name: cat.name, rows: done, started, total: members.length, awards: buildAwards(done, o), places: o.places, course, progress, noStart, badStart, gunMs: gun.get(`c${cat.id}`) ?? null, gunManual: manual.has(`c${cat.id}`), rankBy: (rankBy === 'chip' || rankBy === 'finish' ? rankBy : 'elapsed') as 'elapsed' | 'chip' | 'finish', underway: members.some((p) => (byP.get(p.id) ?? []).some((r) => kind.get(r.station_id)?.kind !== 'start')), readGuns: Object.fromEntries([...new Set(members.map(groupOf))].filter((g) => !manual.has(g) && gun.has(g)).map((g) => [g, gun.get(g)!])) };
 		})

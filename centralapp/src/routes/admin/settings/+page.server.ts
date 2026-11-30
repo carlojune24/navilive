@@ -5,11 +5,16 @@ import { blockedMinutes, clearFails, clientKey, recordFail } from '$lib/server/r
 import { checkNewPassword } from '$lib/password';
 import { q } from '$lib/server/db';
 import { MAX_PHOTO_BYTES, sniffImage } from '$lib/image';
+import { parseWaitCfg } from '$lib/marshal';
 
 // the system logo is one app_settings row holding a data: URL; /logo serves it
 export const load = async () => {
-	const set = await q<{ key: string; v: string }>("select key, case when key='logo' then md5(value) else value end as v from app_settings where key in ('logo','board_theme')");
-	return { logoV: set.find((s) => s.key === 'logo')?.v ?? null, theme: set.find((s) => s.key === 'board_theme')?.v ?? 'default' };
+	const set = await q<{ key: string; v: string }>("select key, case when key='logo' then md5(value) else value end as v from app_settings where key in ('logo','board_theme','marshal_wait')");
+	return {
+		logoV: set.find((s) => s.key === 'logo')?.v ?? null,
+		theme: set.find((s) => s.key === 'board_theme')?.v ?? 'default',
+		waitCfg: parseWaitCfg(set.find((s) => s.key === 'marshal_wait')?.v ?? null)
+	};
 };
 const THEMES = ['default', 'grit', 'garage'] as const;
 
@@ -55,6 +60,18 @@ export const actions = {
 		if (!(THEMES as readonly string[]).includes(t)) return fail(400, { error: 'Unknown theme.' });
 		await q("insert into app_settings(key, value) values('board_theme', $1) on conflict(key) do update set value = excluded.value", [t]);
 		return { themeSaved: true };
+	},
+	// the marshal WAIT rule (lock, grace, what counts), for every event: results apply the current rule
+	marshalWait: async ({ request }) => {
+		const f = await request.formData();
+		const lockS = Number(f.get('lockS'));
+		const graceS = Number(f.get('graceS'));
+		const count = String(f.get('count'));
+		if (!Number.isInteger(lockS) || lockS < 0 || lockS > 60) return fail(400, { waitError: 'Lock must be 0 to 60 seconds.' });
+		if (!Number.isInteger(graceS) || graceS < 0 || graceS > 300) return fail(400, { waitError: 'Grace must be 0 to 300 seconds.' });
+		if (count !== 'after' && count !== 'all') return fail(400, { waitError: 'Choose what counts as wait.' });
+		await q("insert into app_settings(key, value) values('marshal_wait', $1) on conflict(key) do update set value = excluded.value", [JSON.stringify({ lockS, graceS, count })]);
+		return { waitSaved: true };
 	},
 	removeLogo: async () => {
 		await q("delete from app_settings where key='logo'");

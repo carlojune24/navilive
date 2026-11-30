@@ -89,7 +89,7 @@
 							{#each s.reads as r, i (r.id)}
 								<tr class={r.voided ? 'opacity-50 line-through' : ''}>
 									<td class="{td} font-bold">{i === 0 ? name(s.station_id) : ''}</td><td class={td}>#{r.id}</td><td class={td}>{phTime(r.read_at_ms)}</td>
-									<td class="{td} {isManual(r.source) ? 'font-bold' : ''}">{SOURCE_LABEL[r.source]}{r.out ? ' (OUT)' : ''}</td><td class={td}>{r.device_id}{r.key_label ? ` (key: ${r.key_label})` : ''}</td><td class={td}>{lag(r)}</td>
+									<td class="{td} {isManual(r.source) ? 'font-bold' : ''}">{SOURCE_LABEL[r.source]}{r.out ? ' (OUT)' : r.wait ? ' (WAIT)' : ''}</td><td class={td}>{r.device_id}{r.key_label ? ` (key: ${r.key_label})` : ''}</td><td class={td}>{lag(r)}</td>
 									<td class={td}>{r.voided ? 'Voided' : s.counted?.id === r.id ? 'Yes' : 'Extra'}</td>
 									<td class={td}>{i === 0 ? COVER[s.coverage] : ''}</td>
 									<td class={td}>{#each data.selected.audit.filter((a) => a.read_id === r.id) as a}<div>{ACTION[a.action] ?? a.action} {phTime(a.at_ms)}{a.reason ? ` - ${a.reason}` : ''}</div>{/each}</td>
@@ -103,7 +103,7 @@
 			{#if t.stray.length}
 				<p class="font-bold">Reads at a station outside this runner's course:</p>
 				<ul>
-					{#each t.stray as r (r.id)}<li>#{r.id} {name(r.station_id)} - {phTime(r.read_at_ms)} - {SOURCE_LABEL[r.source]}{r.out ? ' (OUT)' : ''}{r.voided ? ' (voided)' : ''}</li>{/each}
+					{#each t.stray as r (r.id)}<li>#{r.id} {name(r.station_id)} - {phTime(r.read_at_ms)} - {SOURCE_LABEL[r.source]}{r.out ? ' (OUT)' : r.wait ? ' (WAIT)' : ''}{r.voided ? ' (voided)' : ''}</li>{/each}
 				</ul>
 			{/if}
 		</section>
@@ -121,7 +121,7 @@
 				<thead class="sticky top-0"><tr class="bg-primary text-primary-foreground"><th class={th}>Time (PH)</th><th class={th}>Station</th><th class={th}>Bib</th><th class={th}>Name</th><th class={th}>Source</th><th class={th}>Device / who</th></tr></thead>
 				<tbody>
 					{#each data.handTaps as h (h.id)}
-						<tr><td class={td}>{phTime(h.read_at_ms)}</td><td class={td}>{h.station || 'Unknown'}</td><td class="{td} font-bold">{h.bib ?? '?'}</td><td class={td}>{h.name}</td><td class={td}>{SOURCE_LABEL[h.source]}{h.out ? ' (OUT)' : ''}</td><td class={td}>{h.device_id}</td></tr>
+						<tr><td class={td}>{phTime(h.read_at_ms)}</td><td class={td}>{h.station || 'Unknown'}</td><td class="{td} font-bold">{h.bib ?? '?'}</td><td class={td}>{h.name}</td><td class={td}>{SOURCE_LABEL[h.source]}{h.out ? ' (OUT)' : h.wait ? ' (WAIT)' : ''}</td><td class={td}>{h.device_id}</td></tr>
 					{:else}<tr><td class={td} colspan="6">No hand taps.</td></tr>{/each}
 				</tbody>
 			</table>

@@ -70,7 +70,7 @@
 							{#if r.unmatched}<span class="border-2 border-destructive px-1 font-bold text-destructive uppercase no-underline">Not in roster</span> {/if}{r.name || r.tag}
 						</Table.Cell>
 						<Table.Cell>{r.device_id === 'MANUAL-CENTRAL' ? 'Manual' : r.device_id || '—'}</Table.Cell>
-						<Table.Cell>{r.voided ? 'Voided' : ''}{#if r.is_out}<b class="ml-1 border-2 border-border px-1" title="The marshal's second tap: the runner checked out of this station">OUT</b>{/if}</Table.Cell>
+						<Table.Cell>{r.voided ? 'Voided' : ''}{#if r.is_out}<b class="ml-1 border-2 border-border px-1" title="The marshal's second tap: the runner checked out of this station">OUT</b>{/if} {#if r.is_wait}<b class="ml-1 border-2 border-border px-1" title="Marshal WAIT: the runner queued here; the IN after it ends the wait">WAIT</b>{/if}</Table.Cell>
 					</Table.Row>
 				{:else}
 					<Table.Row><Table.Cell colspan={6} class="p-6 text-muted-foreground">{data.search ? 'No reads match that search.' : 'No reads yet.'}</Table.Cell></Table.Row>

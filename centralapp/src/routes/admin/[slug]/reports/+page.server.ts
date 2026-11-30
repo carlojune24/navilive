@@ -43,7 +43,7 @@ export const load = async ({ params, url }) => {
 	const stationName = new Map(stations.map((s) => [s.id, s.name]));
 	const handTaps = reads
 		.filter((r) => !r.voided && r.source !== 'rfid')
-		.map((r) => ({ id: r.id, bib: r.bib, name: r.bib ? (nameOf.get(r.bib) ?? '') : '', station: r.station_id ? (stationName.get(r.station_id) ?? '') : '', source: r.source, out: r.out, device_id: r.device_id, read_at_ms: r.read_at_ms }));
+		.map((r) => ({ id: r.id, bib: r.bib, name: r.bib ? (nameOf.get(r.bib) ?? '') : '', station: r.station_id ? (stationName.get(r.station_id) ?? '') : '', source: r.source, out: r.out, wait: r.wait, device_id: r.device_id, read_at_ms: r.read_at_ms }));
 
 	const hit = trails.find((t) => t.p.bib === url.searchParams.get('bib'));
 	const mineIds = new Set((hit ? (byBib.get(hit.p.bib) ?? []) : []).map((r) => r.id));

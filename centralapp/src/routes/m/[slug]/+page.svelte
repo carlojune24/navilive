@@ -6,7 +6,7 @@
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { applyLocal, gunsOf, marshalBeat, newlyStarted, runnerState, seenBy, undoLocked, type Batch, type Person } from '$lib/marshal';
+	import { applyLocal, gunsOf, marshalBeat, newlyStarted, parseWaitCfg, runnerState, seenBy, undoLocked, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
 	import { defaultCourse } from '$lib/progress';
 	import { hms, phTime } from '$lib/time';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -20,10 +20,12 @@
 	type Category = { id: number; name: string; gun_ms: number | null };
 	type Course = { category_id: number; station_id: number };
 	// at = first IN, out_at = first OUT at that station; either can be null
-	type Tagged = { bib: string; station_id: number; at: number | null; out_at: number | null };
-	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[] };
+	// at = arrival, out_at = first OUT, wait_at = first WAIT, in_at = first IN (after a WAIT, the tap that ended it)
+	type Tagged = { bib: string; station_id: number; at: number | null; out_at: number | null; wait_at?: number | null; in_at?: number | null };
+	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[]; waitCfg?: WaitCfg };
+	type Kind = 'in' | 'out' | 'wait'; // the three marshal taps
 	// out: the second tap at a station (check out); the first is the IN
-	type Queued = { bib: string; tag: string; read_at_ms: number; station: string; voided: boolean; by?: string; out?: boolean };
+	type Queued = { bib: string; tag: string; read_at_ms: number; station: string; voided: boolean; by?: string; out?: boolean; wait?: boolean };
 
 	const slug = page.params.slug;
 	const K_KEY = `nv.m.key.${slug}`;
@@ -49,7 +51,7 @@
 	type View = 'incoming' | 'here' | 'done' | 'all';
 	const TABS: { id: View; label: string; icon: string; hint: string; empty: string }[] = [
 		{ id: 'incoming', label: 'Incoming', icon: '▶', hint: 'Tap a runner when they ARRIVE → IN', empty: 'Nobody on the way. When a batch starts, its runners appear here.' },
-		{ id: 'here', label: 'Here', icon: '●', hint: 'Tap a runner when they LEAVE → OUT', empty: 'Nobody is checked IN here.' },
+		{ id: 'here', label: 'Here', icon: '●', hint: 'Waiting: tap when they go IN · In: tap when they LEAVE → OUT', empty: 'Nobody is at the station.' },
 		{ id: 'done', label: 'Done', icon: '✓', hint: 'Checked out. Tap Undo if it was a mistake.', empty: 'Nobody is done here yet.' },
 		{ id: 'all', label: 'All', icon: '≡', hint: 'Every runner. Tap to tag IN, tap again for OUT.', empty: 'No runners.' }
 	];
@@ -101,13 +103,26 @@
 
 	// the board's reads plus this device's own taps, so the UI never waits for the next poll. A null time (an OUT whose
 	// IN the organizer voided) is dropped: seenBy would read it as 0, a phantom IN
-	const overlay = (field: 'at' | 'out_at', out: boolean) => {
+	const kindOf = (t: Queued): Kind => (t.out ? 'out' : t.wait ? 'wait' : 'in');
+	const overlay = (field: 'at' | 'out_at' | 'wait_at' | 'in_at', kinds: Kind[]) => {
 		const m = seenBy((board?.tagged ?? []).flatMap((t) => { const at = t[field]; return at == null ? [] : [{ bib: t.bib, station_id: t.station_id, at }]; }));
 		if (stationId === null) return m;
-		return applyLocal(m, Object.values(mine).filter((t) => !!t.out === out), stationId, station?.name ?? '');
+		// undone taps first: an undone IN must not wipe the arrival a WAIT that still stands gave the runner
+		const taps = Object.values(mine).filter((t) => kinds.includes(kindOf(t))).sort((a, b) => Number(b.voided) - Number(a.voided));
+		return applyLocal(m, taps, stationId, station?.name ?? '');
 	};
-	const seen = $derived(overlay('at', false)); // IN, and every other read (RFID, station laptop, admin)
-	const outs = $derived(overlay('out_at', true));
+	const seen = $derived(overlay('at', ['in', 'wait'])); // arrival: IN or WAIT, and every other read (RFID, station laptop, admin)
+	const outs = $derived(overlay('out_at', ['out']));
+	const waits = $derived(overlay('wait_at', ['wait'])); // a marshal WAIT: queued at the station
+	const ins = $derived(overlay('in_at', ['in'])); // went in (after a WAIT, the tap that ended it)
+	const waitCfg = $derived(parseWaitCfg(board?.waitCfg ?? null));
+	/** When this runner's WAIT here started, while it is still open (no IN at or after it). */
+	const waitingSince = (p: Person) => {
+		if (stationId === null) return null;
+		const w = waits.get(p.bib)?.get(stationId);
+		const i = ins.get(p.bib)?.get(stationId);
+		return w !== undefined && !(i !== undefined && i >= w) ? w : null;
+	};
 
 	const stateOf = (p: Person) =>
 		stationId === null ? 'waiting' : runnerState(p.bib, seen, stationId, (p.category_id !== null ? courseOf.get(p.category_id) : null) ?? course);
@@ -119,15 +134,17 @@
 	const finished = (p: Person) => stationId !== null && finishIds.some((id) => id !== stationId && seen.get(p.bib)?.has(id));
 	// one entry per runner per station and tap: the same bib may be tagged at several stations from this device.
 	// The IN key is the one taps had before OUT existed, so taps already stored on a phone keep their Undo
-	const mineKey = (p: Person, out = false) => `${station?.name ?? ''}|${p.bib}${out ? '|out' : ''}`;
+	const mineKey = (p: Person, k: Kind = 'in') => `${station?.name ?? ''}|${p.bib}${k === 'in' ? '' : `|${k}`}`;
 
-	/** Where a runner stands at this station. out: checked out here. left: IN here and already read further on, so gone
-	 *  without an OUT. missed: read further on, never here. Those three are done here and sit in the Done tab. */
+	/** Where a runner stands at this station. queued: tapped WAIT, not IN yet. out: checked out here. left: IN here and
+	 *  already read further on, so gone without an OUT. missed: read further on, never here. The last three are done here
+	 *  and sit in the Done tab. */
 	const phaseOf = (p: Person) => {
 		const st = stateOf(p);
 		if (st !== 'tagged') return st;
 		if (stationId !== null && outs.get(p.bib)?.has(stationId)) return 'out';
-		return locked(p) ? 'left' : 'in';
+		if (locked(p)) return 'left';
+		return waitingSince(p) !== null ? 'queued' : 'in';
 	};
 	// worked out once per change for everyone: tabs, counts, cards and banners all read it many times over
 	const phases = $derived(new Map((board?.participants ?? []).map((p) => [p.bib, phaseOf(p)])));
@@ -141,7 +158,7 @@
 	const inView = (p: Person, v: View) => {
 		const ph = phase(p);
 		if (v === 'incoming') return (ph === 'waiting' || ph === 'incoming') && started(p);
-		if (v === 'here') return ph === 'in';
+		if (v === 'here') return ph === 'in' || ph === 'queued';
 		if (v === 'done') return ph === 'out' || ph === 'left' || ph === 'missed';
 		return true;
 	};
@@ -305,44 +322,59 @@
 	let ask = $state<{ title: string; body: string; action: string; run: () => void } | null>(null);
 	const who = (p: Person) => `${p.bib}${p.name ? ` (${p.name})` : ''}`;
 
-	/** The first tap at this station is the IN, the next one the OUT. A runner who is done here only offers Undo OUT. */
+	// the WAIT or IN question for a runner just arrived; null = closed
+	let choose = $state<Person | null>(null);
+	const LABEL: Record<Kind, string> = { in: 'IN', out: 'OUT', wait: 'WAIT' };
+
+	/** A runner arriving gets the WAIT-or-IN question. Waiting: tap = IN once the lock is over. In: tap = OUT. Done: only Undo. */
 	function tap(p: Person) {
 		if (!station) return;
 		const ph = phase(p);
 		if (ph === 'out' || ph === 'left') return;
+		if (ph === 'queued') {
+			const left = (waitingSince(p) ?? 0) + waitCfg.lockS * 1000 - (Date.now() + offset);
+			if (left > 0) return void toast(`${p.bib} is locked for ${Math.ceil(left / 1000)} s more, then tap for IN.`);
+			return commitTap(p, 'in');
+		}
 		if (ph === 'in') {
-			const inAt = seen.get(p.bib)?.get(station.id) ?? 0;
+			const inAt = ins.get(p.bib)?.get(station.id) ?? seen.get(p.bib)?.get(station.id) ?? 0;
 			if (Date.now() + offset - inAt < OUT_GUARD_MS) return void toast(`${p.bib} was just tagged IN. Wait a moment, then tap for OUT.`);
-			return commitTap(p, true);
+			return commitTap(p, 'out');
 		}
 		if (finished(p)) return;
 		// a mis-tap on a batch that has not started is the usual cause: ask first
 		const b = p.batch_id ? batchById.get(p.batch_id) : null;
-		if (b && !b.gun_ms) ask = { title: 'Batch not started', body: `${who(p)} is in Batch ${b.name}, which has not started yet. Tag anyway?`, action: 'Tag anyway', run: () => commitTap(p, false) };
-		else commitTap(p, false);
+		if (b && !b.gun_ms) ask = { title: 'Batch not started', body: `${who(p)} is in Batch ${b.name}, which has not started yet. Tag anyway?`, action: 'Tag anyway', run: () => (choose = p) };
+		else choose = p;
 	}
 
-	function commitTap(p: Person, out: boolean) {
+	function commitTap(p: Person, k: Kind) {
 		if (!station) return;
+		const waitedFrom = k === 'in' ? waitingSince(p) : null;
 		// keep every card on screen where it is until the marshal stops tapping
 		if (!searching) stay = { view, bibs: new Set(rows.map((r) => r.bib)) };
 		lastTapAt = Date.now() + offset;
 		// the device's own corrected clock, captured now: a tap that syncs an hour late keeps this time
-		const qd: Queued = { bib: p.bib, tag: (p.tag || `BIB-${p.bib}`).toUpperCase(), read_at_ms: Math.round(Date.now() + offset), station: station.name, voided: false, by: name, out };
-		mine = { ...mine, [mineKey(p, out)]: qd };
+		const qd: Queued = { bib: p.bib, tag: (p.tag || `BIB-${p.bib}`).toUpperCase(), read_at_ms: Math.round(Date.now() + offset), station: station.name, voided: false, by: name, out: k === 'out', wait: k === 'wait' };
+		mine = { ...mine, [mineKey(p, k)]: qd };
 		queue = [...queue, qd];
 		save();
 		void flush();
-		feedback(out);
-		toast.success(`${out ? 'OUT' : 'IN'} ${who(p)}`, { duration: 8000, action: { label: 'Undo', onClick: () => undoNow(p, out) } });
+		feedback(k === 'out');
+		const credit = waitedFrom !== null ? waitCredit(waitedFrom, qd.read_at_ms, waitCfg) : 0;
+		toast.success(`${LABEL[k]} ${who(p)}${waitedFrom !== null ? (credit ? ` · waited ${dur(credit)}` : ' · no wait counted') : ''}`, { duration: 8000, action: { label: 'Undo', onClick: () => undoNow(p, k) } });
 	}
 
-	/** This device's tap for `p` here that can still be undone, or null (the reason is shown). */
-	function undoable(p: Person, out: boolean) {
-		const prev = mine[mineKey(p, out)];
+	/** This device's tap for `p` here that can still be undone, or null (the reason is shown). Undo goes back in order: OUT, IN, WAIT. */
+	function undoable(p: Person, k: Kind) {
+		const prev = mine[mineKey(p, k)];
 		if (!prev || prev.voided || !station) return null;
-		if (!out && outs.get(p.bib)?.has(station.id)) {
+		if (k !== 'out' && outs.get(p.bib)?.has(station.id)) {
 			toast.error(`${p.bib} is checked OUT. Undo the OUT first.`);
+			return null;
+		}
+		if (k === 'wait' && waitingSince(p) === null) {
+			toast.error(`${p.bib} is IN. Undo the IN first.`);
 			return null;
 		}
 		if (locked(p)) {
@@ -353,26 +385,25 @@
 	}
 
 	// the toast's Undo: the marshal just pressed it, so no second question
-	function undoNow(p: Person, out: boolean) {
-		const prev = undoable(p, out);
-		if (prev) commitUndo(p, prev, out);
+	function undoNow(p: Person, k: Kind) {
+		const prev = undoable(p, k);
+		if (prev) commitUndo(p, prev, k);
 	}
 
-	function undo(p: Person, out: boolean) {
-		const prev = undoable(p, out);
+	function undo(p: Person, k: Kind) {
+		const prev = undoable(p, k);
 		if (!prev) return;
-		const what = out ? 'OUT' : 'IN';
-		ask = { title: `Undo ${what}?`, body: `Undo the ${what} tag for ${who(p)}?`, action: `Undo ${what}`, run: () => commitUndo(p, prev, out) };
+		ask = { title: `Undo ${LABEL[k]}?`, body: `Undo the ${LABEL[k]} tag for ${who(p)}?`, action: `Undo ${LABEL[k]}`, run: () => commitUndo(p, prev, k) };
 	}
 
-	function commitUndo(p: Person, prev: Queued, out: boolean) {
+	function commitUndo(p: Person, prev: Queued, k: Kind) {
 		// the same tag+time+device re-sent as voided: the ingest upsert flips the existing row
 		const qd = { ...prev, voided: true };
-		mine = { ...mine, [mineKey(p, out)]: qd };
+		mine = { ...mine, [mineKey(p, k)]: qd };
 		queue = [...queue, qd];
 		save();
 		void flush();
-		toast(`Undid ${out ? 'OUT' : 'IN'} for ${who(p)}`);
+		toast(`Undid ${LABEL[k]} for ${who(p)}`);
 	}
 
 	function alertLocked(p: Person) {
@@ -396,7 +427,7 @@
 			const res = await fetch(`/api/events/${slug}/reads`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-				body: JSON.stringify({ reads: batch.map((r) => ({ tag: r.tag, bib: r.bib, station: r.station, read_at_ms: r.read_at_ms, device_id: r.by || deviceId, voided: r.voided, server_time: true, out: r.out === true })) })
+				body: JSON.stringify({ reads: batch.map((r) => ({ tag: r.tag, bib: r.bib, station: r.station, read_at_ms: r.read_at_ms, device_id: r.by || deviceId, voided: r.voided, server_time: true, out: r.out === true, wait: r.wait === true })) })
 			});
 			if (res.status === 401) return badKey('That link is no longer valid. Ask the organizer for a new one.');
 			if (!res.ok) {
@@ -412,6 +443,8 @@
 				if (k) (mine = { ...mine, [k]: { ...mine[k], voided: false } }), save();
 				// an IN undo is also refused while its OUT stands (another phone's OUT, say): that needs a different hint
 				if (p && !r.out && r.station === station?.name && outs.get(r.bib)?.has(station.id)) toast.error(`${r.bib} is checked OUT. Undo the OUT first.`);
+				// a WAIT undo is refused while the IN that ended it stands
+				else if (p && r.wait && r.station === station?.name && waitingSince(p) === null) toast.error(`${r.bib} is IN. Undo the IN first.`);
 				else if (p) alertLocked(p);
 			}
 			if (out.locked?.length) void refresh();
@@ -692,17 +725,51 @@
 <!-- one runner, in words as well as color: what happened here and what the next tap does -->
 {#snippet card(p: Person, st: Station)}
 	{@const ph = phase(p)}
-	{@const inAt = seen.get(p.bib)?.get(st.id) ?? 0}
+	<!-- the IN: after a WAIT, the tap that ended it; otherwise the arrival -->
+	{@const inAt = ins.get(p.bib)?.get(st.id) ?? seen.get(p.bib)?.get(st.id) ?? 0}
 	{@const outAt = outs.get(p.bib)?.get(st.id) ?? 0}
-	{#if ph === 'in'}
+	{@const waitAt = waits.get(p.bib)?.get(st.id)}
+	{@const waited = waitAt !== undefined && waitAt <= inAt ? waitCredit(waitAt, inAt, waitCfg) : 0}
+	{#if ph === 'queued'}
+		<!-- WAIT: locked first (no double tap), then a grace countdown (IN now = no wait), then the wait counts up -->
+		{@const since = Math.max(0, now - (waitingSince(p) ?? now))}
+		{@const lockMs = waitCfg.lockS * 1000}
+		{@const freeMs = (waitCfg.lockS + waitCfg.graceS) * 1000}
+		{#if since < lockMs}
+			<div class="{cardCls} border-4 bg-card" style="border-color:var(--checkpoint)" aria-disabled="true">
+				{@render head(p, false)}
+				<span class="mt-2 text-base font-black uppercase sm:text-lg">&#9208;&#xFE0E; Waiting</span>
+				<span class="text-sm font-bold uppercase text-muted-foreground">Locked {Math.ceil((lockMs - since) / 1000)} s</span>
+				{#if mine[mineKey(p, 'wait')] && !mine[mineKey(p, 'wait')].voided}
+					<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, 'wait')}>Undo Wait</Button>
+				{/if}
+			</div>
+		{:else}
+			<div class="{cardCls} border-4 bg-card" style="border-color:var(--checkpoint)">
+				<button type="button" onclick={() => tap(p)} class="flex w-full flex-col items-start text-left">
+					{@render head(p, false)}
+					{#if since < freeMs}
+						<span class="mt-2 text-base font-black uppercase sm:text-lg">Grace {dur(freeMs - since)}</span>
+						<span class="text-sm font-bold uppercase">&#9654; Tap = In &middot; no wait</span>
+					{:else}
+						<span class="mt-2 text-base font-black uppercase sm:text-lg">Wait {dur(waitCredit(0, since, waitCfg))}</span>
+						<span class="text-sm font-bold uppercase">&#9654; Tap = In</span>
+					{/if}
+				</button>
+				{#if mine[mineKey(p, 'wait')] && !mine[mineKey(p, 'wait')].voided}
+					<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, 'wait')}>Undo Wait</Button>
+				{/if}
+			</div>
+		{/if}
+	{:else if ph === 'in'}
 		<div class="{cardCls} bg-start text-background">
 			<button type="button" onclick={() => tap(p)} class="flex w-full flex-col items-start text-left">
 				{@render head(p, false)}
-				<span class="mt-2 font-bold uppercase">&#10003; In {clock(inAt)}</span>
+				<span class="mt-2 font-bold uppercase">&#10003; In {clock(inAt)}{waited ? ` · waited ${dur(waited)}` : ''}</span>
 				<span class="text-base font-black uppercase sm:text-lg">&#9654; Tap = Out</span>
 			</button>
 			{#if mine[mineKey(p)] && !mine[mineKey(p)].voided}
-				<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, false)}>Undo In</Button>
+				<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, 'in')}>Undo In</Button>
 			{/if}
 		</div>
 	{:else if ph === 'out' || ph === 'left'}
@@ -710,15 +777,15 @@
 			{@render head(p, false)}
 			{#if ph === 'out'}
 				<span class="mt-2 text-base font-black uppercase sm:text-lg">&#10003; Out {clock(outAt)}</span>
-				<span class="text-xs font-bold uppercase sm:text-sm">In {clock(inAt)} &middot; {dur(Math.max(0, outAt - inAt))} here</span>
+				<span class="text-xs font-bold uppercase sm:text-sm">In {clock(inAt)} &middot; {dur(Math.max(0, outAt - inAt))} here{waited ? ` · waited ${dur(waited)}` : ''}</span>
 			{:else}
 				<span class="mt-2 font-bold uppercase">&#10003; In {clock(inAt)} &middot; left, read further on</span>
 			{/if}
-			{#if ph === 'out' && mine[mineKey(p, true)] && !mine[mineKey(p, true)].voided}
+			{#if ph === 'out' && mine[mineKey(p, 'out')] && !mine[mineKey(p, 'out')].voided}
 				{#if locked(p)}
 					<span class="mt-2 self-end text-sm font-bold uppercase" title="Already read at a later checkpoint or the finish. The organizer can fix it on the Reads page.">Locked</span>
 				{:else}
-					<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, true)}>Undo Out</Button>
+					<Button variant="outline" class="mt-2 self-end {undoBtn}" onclick={() => undo(p, 'out')}>Undo Out</Button>
 				{/if}
 			{/if}
 		</div>
@@ -731,7 +798,7 @@
 		<button type="button" onclick={() => tap(p)} class="{cardCls} {ph === 'incoming' ? 'bg-checkpoint text-background' : ph === 'missed' ? 'border-destructive bg-card' : 'bg-card'}">
 			{@render head(p, ph !== 'incoming')}
 			{#if ph !== 'waiting'}<span class="mt-2 text-sm font-bold uppercase {ph === 'missed' ? 'text-destructive' : ''}">{ph === 'incoming' ? 'Coming here' : 'Missed here'}</span>{/if}
-			<span class="{ph === 'waiting' ? 'mt-2' : ''} text-base font-black uppercase sm:text-lg">&#9654; Tap = In</span>
+			<span class="{ph === 'waiting' ? 'mt-2' : ''} text-base font-black uppercase sm:text-lg">&#9654; Tap = In / Wait</span>
 		</button>
 	{/if}
 {/snippet}
@@ -868,6 +935,31 @@
 		</nav>
 	{/if}
 </main>
+
+<!-- a runner just arrived: straight IN, or WAIT because the station is full -->
+<Dialog.Root open={!!choose} onOpenChange={(o) => !o && (choose = null)}>
+	<Dialog.Content class="max-w-md">
+		{#if choose}
+			{@const p = choose}
+			<Dialog.Header>
+				<Dialog.Title class="font-display text-4xl leading-none font-black uppercase">{p.bib}</Dialog.Title>
+				<Dialog.Description class="text-base">{p.name}{p.members?.length ? ` · ${p.members.join(', ')}` : ''}</Dialog.Description>
+			</Dialog.Header>
+			<div class="grid grid-cols-2 gap-3">
+				<button type="button" class="flex min-h-28 flex-col items-center justify-center gap-1 border-4 border-border bg-card p-3 touch-manipulation active:scale-[0.97]" style="border-color:var(--checkpoint)" onclick={() => ((choose = null), commitTap(p, 'wait'))}>
+					<span class="font-display text-4xl leading-none font-black uppercase">&#9208;&#xFE0E; Wait</span>
+					<span class="text-sm font-bold uppercase text-muted-foreground">Station is full</span>
+				</button>
+				<button type="button" class="flex min-h-28 flex-col items-center justify-center gap-1 border-4 border-border bg-start p-3 text-background touch-manipulation active:scale-[0.97]" onclick={() => ((choose = null), commitTap(p, 'in'))}>
+					<span class="font-display text-4xl leading-none font-black uppercase">&#9654; In</span>
+					<span class="text-sm font-bold uppercase">Goes in now</span>
+				</button>
+			</div>
+			<p class="text-sm text-muted-foreground">WAIT locks the card {waitCfg.lockS} s, then {waitCfg.graceS} s of grace: tap IN before that ends and no wait counts.</p>
+			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={() => (choose = null)}>Cancel</Button>
+		{/if}
+	</Dialog.Content>
+</Dialog.Root>
 
 <!-- everything a marshal rarely needs, out of the way of the list -->
 <Dialog.Root bind:open={menuOpen}>

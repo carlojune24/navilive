@@ -51,3 +51,11 @@ describe('marshal OUT taps', () => {
 		expect(t.slots[0].reads).toHaveLength(2);
 	});
 });
+
+describe('marshal WAIT taps', () => {
+	it('a WAIT and the IN that ended it are one arrival, not a duplicate; the WAIT counts', () => {
+		const t = buildTrail([1], [r(1, 1, 10_000, { source: 'marshal', wait: true }), r(2, 1, 40_000, { source: 'marshal' })]);
+		expect(t.flags).not.toContain('duplicate');
+		expect(t.slots[0].counted?.id).toBe(1);
+	});
+});

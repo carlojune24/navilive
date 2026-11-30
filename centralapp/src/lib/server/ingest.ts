@@ -3,17 +3,19 @@ import type { PoolClient } from 'pg';
 import { seenBy, stampShift, undoLocked } from '$lib/marshal';
 import { defaultCourse } from '$lib/progress';
 
-export type InRead = { tag: string; read_at_ms: number; device_id?: unknown; station?: unknown; bib?: unknown; voided?: unknown; server_time?: unknown; src?: unknown; out?: unknown };
+export type InRead = { tag: string; read_at_ms: number; device_id?: unknown; station?: unknown; bib?: unknown; voided?: unknown; server_time?: unknown; src?: unknown; out?: unknown; wait?: unknown };
 
 /**
  * A marshal Undo of the tap stored under this device/tag/stamp is refused once the runner has moved on (the same
  * undoLocked rule the marshal page shows): the page's own copy of the board can be stale, so the server decides.
  */
 async function undoRefused(c: PoolClient, eventId: number, device: string, tag: string, clientMs: number) {
-	const [row] = (await c.query('select station_id, bib, is_out from reads where event_id=$1 and device_id=$2 and tag=$3 and client_ms=$4 and not voided', [eventId, device, tag, clientMs])).rows;
+	const [row] = (await c.query('select station_id, bib, is_out, is_wait, read_at_ms from reads where event_id=$1 and device_id=$2 and tag=$3 and client_ms=$4 and not voided', [eventId, device, tag, clientMs])).rows;
 	if (!row?.station_id || !row.bib) return false;
 	// an IN cannot go while its OUT stands: undo the OUT first, so no OUT is ever left without an IN
 	if (!row.is_out && (await c.query('select 1 from reads where event_id=$1 and bib=$2 and station_id=$3 and is_out and not voided limit 1', [eventId, row.bib, row.station_id])).rows.length) return true;
+	// a WAIT cannot go while the IN that ended it stands: undo the IN first, or the wait would lose its end
+	if (row.is_wait && (await c.query('select 1 from reads where event_id=$1 and bib=$2 and station_id=$3 and not is_out and not is_wait and not voided and read_at_ms >= $4 limit 1', [eventId, row.bib, row.station_id, row.read_at_ms])).rows.length) return true;
 	// one after another: a pg client runs one query at a time
 	const stations = await c.query('select id, kind, ord from stations where event_id=$1', [eventId]);
 	const course = await c.query('select cc.station_id from category_courses cc join participants p on p.category_id=cc.category_id where p.event_id=$1 and p.bib=$2 order by cc.ord', [eventId, row.bib]);
@@ -43,13 +45,13 @@ export async function insertReads(eventId: number, reads: InRead[], keyId: numbe
 				}
 				// station matched by name (case-insensitive); unknown/blank -> null, still stored
 				const res = await c.query(
-					`insert into reads(event_id, station_id, tag, bib, read_at_ms, device_id, voided, station_name_sent, client_ms, source, key_id, is_out)
+					`insert into reads(event_id, station_id, tag, bib, read_at_ms, device_id, voided, station_name_sent, client_ms, source, key_id, is_out, is_wait)
 					 values($1,(select id from stations where event_id=$1 and lower(name)=lower(trim($2)) order by id limit 1),$3,
-					        coalesce($4,(select bib from participants where event_id=$1 and tag<>'' and upper(tag)=upper($3) limit 1),(select bib from participants where event_id=$1 and bib=$3 limit 1)),$5,$6,$7,$8,$9,'marshal',$10,$11)
+					        coalesce($4,(select bib from participants where event_id=$1 and tag<>'' and upper(tag)=upper($3) limit 1),(select bib from participants where event_id=$1 and bib=$3 limit 1)),$5,$6,$7,$8,$9,'marshal',$10,$11,$12)
 					 on conflict (event_id, device_id, tag, client_ms) where client_ms is not null do update set voided = excluded.voided
 					   where reads.voided is distinct from excluded.voided and not reads.voided_by_admin
 					 returning (xmax = 0) as inserted`, // an existing read only changes when the station voids/restores it
-					[eventId, String(r.station ?? ''), r.tag, r.bib ? String(r.bib) : null, at, String(r.device_id ?? ''), r.voided === true, String(r.station ?? '').trim().slice(0, 80), r.read_at_ms, keyId, r.out === true]
+					[eventId, String(r.station ?? ''), r.tag, r.bib ? String(r.bib) : null, at, String(r.device_id ?? ''), r.voided === true, String(r.station ?? '').trim().slice(0, 80), r.read_at_ms, keyId, r.out === true, r.wait === true && r.out !== true]
 				);
 				if (res.rows[0]?.inserted) inserted++;
 				else if (res.rows[0]) updated++;
