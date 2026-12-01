@@ -344,7 +344,7 @@
 			{#if data.championsBg}
 				<div class="absolute inset-0 -z-10 bg-cover bg-center" style="background-image: linear-gradient(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.55)), url(/e/{data.slug}/champions-bg?v={data.championsBg})"></div>
 			{:else}
-				<!-- the seamless dark red loop (static/champions-loop.webm); the drifting CSS glows show underneath while it loads,
+				<!-- the looping backdrop video (static/champions-loop.webm, VP9, no sound); the drifting CSS glows show underneath while it loads,
 				     and instead of it where the browser cannot play WebM or the viewer asked for reduced motion -->
 				<div class="glow absolute inset-0 -z-10 overflow-hidden" aria-hidden="true"><span class="b1"></span><span class="b2"></span><span class="b3"></span></div>
 				<video class="loop absolute inset-0 -z-10 size-full object-cover" src="/champions-loop.webm" autoplay muted loop playsinline disablepictureinpicture aria-hidden="true"></video>

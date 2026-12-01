@@ -259,7 +259,7 @@ describe('marshal OUT taps', () => {
 		const [c] = computeResults(cats, ps, st, withOut, 'gun');
 		expect(c.rows.map((r) => [r.bib, r.time, r.finishAt])).toEqual(before.rows.map((r) => [r.bib, r.time, r.finishAt]));
 		expect(c.rows[0].splits).toEqual([{ station: 'Half', elapsed: 300000, dwell: 200000 }]);
-		expect(c.progress.find((p) => p.bib === '101')?.dwell).toEqual([null, 200000, null]);
+		expect(c.progress.find((p) => p.bib === '101')?.dwell).toEqual([null, 200000, 99000]); // the finish OUT counts too
 	});
 	it('an OUT with no IN is no split and no read', () => {
 		const [c] = computeResults(cats, ps, st, [...rs, { pid: 2, station_id: 2, read_at_ms: 400000, out: true }], 'gun');

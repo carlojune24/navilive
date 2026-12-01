@@ -60,7 +60,8 @@ export const actions = {
 		if (cat === null) return fail(403, { error: 'Log in as the organizer to change the display screen.' });
 		const bib = String(f.get('bib') ?? '').trim();
 		const name = String(f.get('name') ?? '').trim().slice(0, 80);
-		const [ev] = await q<{ id: number }>('update events set wall_bib=$2, wall_category=$3, wall_name=$4 where slug=$1 returning id', [params.slug, bib || null, bib ? cat : null, (bib && name) || null]);
+		const hide = !!bib && f.get('hide') === '1';
+		const [ev] = await q<{ id: number }>('update events set wall_bib=$2, wall_category=$3, wall_name=$4, wall_hide_name=$5 where slug=$1 returning id', [params.slug, bib || null, bib ? cat : null, (bib && name) || null, hide]);
 		await q("select pg_notify('reads', $1)", [String(ev.id)]);
 		return { shown: bib };
 	},

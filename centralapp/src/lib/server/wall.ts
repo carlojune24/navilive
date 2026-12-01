@@ -13,7 +13,7 @@ export async function loadWall(slug: string) {
 			 from category_backdrops b join categories c on c.id=b.category_id join events e on e.id=c.event_id where e.slug=$1`,
 			[slug]
 		),
-		q<{ wall_bib: string | null; wall_category: number | null; wall_name: string | null }>('select wall_bib, wall_category, wall_name from events where slug=$1', [slug])
+		q<{ wall_bib: string | null; wall_category: number | null; wall_name: string | null; wall_hide_name: boolean }>('select wall_bib, wall_category, wall_name, wall_hide_name from events where slug=$1', [slug])
 	]);
-	return { results, backdrops, display: ev?.wall_bib && ev.wall_category ? { bib: ev.wall_bib, catId: ev.wall_category, name: ev.wall_name ?? '' } : null };
+	return { results, backdrops, display: ev?.wall_bib && ev.wall_category ? { bib: ev.wall_bib, catId: ev.wall_category, name: ev.wall_name ?? '', hideName: ev.wall_hide_name } : null };
 }

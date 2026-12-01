@@ -1148,7 +1148,14 @@
 						<span class="text-base font-normal tracking-wide">{progRows.filter((r) => r.state === 'finished').length} finished · {progRows.filter((r) => r.start !== null).length} started · {progRows.length} registered{flagged ? ` · ${flagged} to check` : ''}</span>
 						<button type="button" class="border-2 border-primary-foreground px-3 py-1 text-sm font-bold tracking-wide uppercase print:hidden" onclick={printProgress}>Print</button>
 					</h3>
-					<p class="border-b-2 border-border px-4 py-2 text-sm">Under each time: <b>RFID</b> = the reader, <b>Marshal tap</b> = a marshal's phone, <b>Station tap</b> = tapped on the station laptop, <b>Admin entry</b> = typed in the Reads tab, <b>Override</b> = finish time corrected by the admin. <b>{byHand}</b> read{byHand === 1 ? '' : 's'} here {byHand === 1 ? 'was' : 'were'} not from the reader.</p>
+					<p class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b-2 border-border px-4 py-2 text-sm print:[print-color-adjust:exact]">
+						<span class="font-bold uppercase">Legend:</span>
+						<span><b class="text-red-600 dark:text-red-400">■ Red</b> = override (corrected by the admin)</span>
+						<span><b class="text-blue-600 dark:text-blue-400">■ Blue</b> = marshal tap</span>
+						<span><b class="text-green-700 dark:text-green-400">■ Green</b> = RFID reader</span>
+						<span><b>■ Black</b> = station tap or admin entry</span>
+						<span class="text-muted-foreground"><b>{byHand}</b> read{byHand === 1 ? '' : 's'} not from the reader</span>
+					</p>
 					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i] }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
 				</section>
 				<!-- print only: the summary that closes the printed sheet -->

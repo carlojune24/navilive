@@ -7,7 +7,6 @@
 	import { page } from '$app/state';
 	import { ITEMS, layoutOf, type Item, type Layout } from '$lib/wall';
 	import WallStage from '$lib/components/WallStage.svelte';
-	import CheckpointSplits from '$lib/components/CheckpointSplits.svelte';
 
 	let { data } = $props();
 
@@ -50,9 +49,10 @@
 	const shown = $derived(runner && runner.catId === catId ? runner : null);
 	// the name on the picture: the team or runner name, unless the operator typed another one
 	let nameOverride = $state('');
+	let hideName = $state(true); // time only on the picture (the default); stays as set for the next runner
 	const texts = $derived<Record<Item, string>>({
 		time: shown ? (shown.time !== null ? fmt(shown.time) : '') : editing ? '1:23:45' : '',
-		name: shown ? nameOverride.trim() || shown.name || 'Bib ' + shown.bib : editing ? 'Team or runner name' : ''
+		name: shown ? (hideName ? '' : nameOverride.trim() || shown.name || 'Bib ' + shown.bib) : editing ? 'Team or runner name' : ''
 	});
 	const timeText = $derived(texts.time);
 
@@ -63,14 +63,10 @@
 		query = '';
 		nameOverride = '';
 	}
-	const publish = () => shown && act('show', { bib: shown.bib, name: nameOverride.trim() }, shown.time !== null ? 'Published to both display screens.' : 'Published. The checkpoints screen shows the start now; the finish time and total appear once they finish.');
-	// the checkpoints screen (second TV) shows the same runner: preview of what it will show
-	const runnerCat = $derived(runner ? cats.find((c) => c.id === runner.catId) : undefined);
-	const runnerRow = $derived(runner ? runnerCat?.progress.find((p) => p.bib === runner.bib) : undefined);
+	const publish = () => shown && act('show', { bib: shown.bib, name: nameOverride.trim(), hide: hideName ? '1' : '' }, shown.time !== null ? 'Published to the display screen.' : 'Published. The finish time and total appear once they finish.');
 	const onDisplay = $derived(data.display ? finishers.find((r) => r.bib === data.display!.bib && r.catId === data.display!.catId) : undefined);
 	const displayName = $derived(data.display?.name || (onDisplay ? onDisplay.name || 'Bib ' + onDisplay.bib : ''));
 	const displayUrl = $derived(`${page.url.origin}/e/${data.slug}/wall/display`);
-	const checkpointsUrl = $derived(`${page.url.origin}/e/${data.slug}/wall/checkpoints`);
 	let copied = $state('');
 	async function copyUrl(url: string) {
 		try {
@@ -166,27 +162,21 @@
 				<p class="text-lg"><b class="uppercase">{runner.name || 'Bib ' + runner.bib}</b> · #{runner.bib} · {runner.catName}</p>
 				<label class="font-bold uppercase">
 					Name to show <span class="font-normal normal-case text-muted-foreground">(optional)</span>
-					<input bind:value={nameOverride} maxlength="80" placeholder={runner.name || 'Bib ' + runner.bib} autocomplete="off" class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 text-xl font-normal normal-case" />
+					<input bind:value={nameOverride} maxlength="80" placeholder={runner.name || 'Bib ' + runner.bib} autocomplete="off" disabled={hideName} class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 text-xl font-normal normal-case disabled:opacity-40" />
 				</label>
-				{#if runnerCat}
-					<p class="font-bold uppercase">Checkpoints screen preview</p>
-					<CheckpointSplits course={runnerCat.course} row={runnerRow} name={nameOverride.trim() || runner.name || 'Bib ' + runner.bib} bib={runner.bib} category={runnerCat.name} total={runner.time} />
-				{/if}
+				<label class="flex items-center gap-3 font-bold uppercase"><input type="checkbox" bind:checked={hideName} class="size-6" /> Hide name (time only)</label>
 				{#if data.admin}
 					<button type="button" disabled={busy || !shown} onclick={publish} class="{btn} h-16 bg-primary text-2xl text-primary-foreground">Publish to display</button>
 				{/if}
 			{/if}
 			<div class="flex flex-col gap-2 border-2 border-border bg-card p-3">
 				<h2 class="font-display text-2xl font-black uppercase">Display screens</h2>
-				<p class="text-sm text-muted-foreground">Open these on the screens runners see. Pick a runner here, check the preview, then press Publish to display: both screens change to that runner together{data.admin ? '' : ' (log in as the organizer to publish)'}.</p>
+				<p class="text-sm text-muted-foreground">Open these on the screens runners see. Pick a runner here, then press Publish to display: the screen changes to that runner{data.admin ? '' : ' (log in as the organizer to publish)'}.</p>
 				<p class="text-sm font-bold uppercase">Finish time (picture)</p>
 				<a href={displayUrl} target="_blank" rel="noopener" class="font-bold break-all underline">{displayUrl}</a>
 				<button type="button" onclick={() => copyUrl(displayUrl)} class="{btn} bg-card hover:bg-accent">{copied === displayUrl ? 'Copied ✓' : 'Copy address'}</button>
-				<p class="text-sm font-bold uppercase">Checkpoints done</p>
-				<a href={checkpointsUrl} target="_blank" rel="noopener" class="font-bold break-all underline">{checkpointsUrl}</a>
-				<button type="button" onclick={() => copyUrl(checkpointsUrl)} class="{btn} bg-card hover:bg-accent">{copied === checkpointsUrl ? 'Copied ✓' : 'Copy address'}</button>
 				{#if data.display}
-					<p class="text-sm"><b class="uppercase">Showing:</b> {onDisplay ? `${displayName} · #${onDisplay.bib}` : `Bib ${data.display.bib}`}</p>
+					<p class="text-sm"><b class="uppercase">Showing:</b> {onDisplay ? `${data.display.hideName ? 'Time only' : displayName} · #${onDisplay.bib}` : `Bib ${data.display.bib}`}</p>
 					{#if data.admin}<button type="button" disabled={busy} onclick={() => act('show', { bib: '' }, 'Display screen cleared.')} class="{btn} bg-card hover:bg-accent">Clear display</button>{/if}
 				{:else}
 					<p class="text-sm"><b class="uppercase">Showing:</b> nothing yet</p>
