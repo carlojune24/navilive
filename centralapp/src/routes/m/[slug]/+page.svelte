@@ -7,6 +7,7 @@
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
 	import { applyLocal, gunsOf, marshalBeat, newlyStarted, parseWaitCfg, runnerState, seenBy, undoLocked, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
+	import { applyPatch, boardIsStale, changeNotes, patchVerdict, type Patch } from '$lib/boardDelta';
 	import { defaultCourse } from '$lib/progress';
 	import { hms, phTime } from '$lib/time';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -23,7 +24,7 @@
 	// at = first IN, out_at = first OUT at that station; either can be null
 	// at = arrival, out_at = first OUT, wait_at = first WAIT, in_at = first IN (after a WAIT, the tap that ended it)
 	type Tagged = { bib: string; station_id: number; at: number | null; out_at: number | null; wait_at?: number | null; in_at?: number | null };
-	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[]; waitCfg?: WaitCfg };
+	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[]; waitCfg?: WaitCfg; cursor?: string }; // cursor: the last patch this board includes
 	type Kind = 'in' | 'out' | 'wait'; // the three marshal taps
 	// out: the second tap at a station (check out); the first is the IN
 	type Queued = { bib: string; tag: string; read_at_ms: number; station: string; voided: boolean; by?: string; out?: boolean; wait?: boolean };
@@ -488,6 +489,8 @@
 	}
 
 	let pollSeq = 0;
+	let streamUp = false; // the patch stream is open: the full board is then only a slow safety net
+	let fullAt = 0;
 	let flushing = false;
 	async function flush() {
 		if (flushing || !queue.length || !key) return;
@@ -544,6 +547,33 @@
 		}
 	}
 
+	// one toast however many guns went at once: "DUO Batch 4, 5 is GO"
+	function announce(batches: Batch[]) {
+		const fired = newlyStarted(prevGuns, batches);
+		prevGuns = gunsOf(batches);
+		if (!fired.length) return;
+		announced = [...new Set([...announced, ...fired.map((x) => x.id)])];
+		const byCat = new Map<string, string[]>();
+		for (const x of fired) byCat.set(catName(x), [...(byCat.get(catName(x)) ?? []), x.name]);
+		const what = [...byCat].map(([c, ns]) => `${c} Batch ${ns.join(', ')}`).join(' · ');
+		toast(`● ${what} ${fired.length > 1 ? 'are' : 'is'} GO — gun ${clock(Math.max(...fired.map((x) => x.gun_ms ?? 0)))}`, { duration: TOAST_MS, ...loud('var(--start)', 'var(--background)', true) });
+		if (sound) alarm(); // one alarm however many went at once
+	}
+
+	// a patch from the stream: what changed since the last one, laid over the board. A gap or another server run asks for the full board.
+	function applyPush(p: Patch) {
+		if (!board) return void refresh();
+		const v = patchVerdict(board.cursor, p);
+		if (v === 'skip') return;
+		if (v === 'resync') return void refresh();
+		const prev = board;
+		board = applyPatch(prev, p);
+		announce(board.batches);
+		const notes = changeNotes(prev, board, p, who);
+		if (notes.length) toast(notes.length <= 3 ? notes.join(' · ') : `${notes.length} teams changed batch`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
+		if (Date.now() - boardSavedAt > 30_000) saveBoard();
+	}
+
 	async function load() {
 		if (!key) return;
 		const seq = ++pollSeq;
@@ -558,21 +588,13 @@
 			// a slow answer that a newer poll already overtook: applying it would re-announce a gun
 			// this page has handled, or hide one it has not
 			if (seq !== pollSeq) return;
+			if (boardIsStale(board?.cursor, b.cursor)) return; // a patch from the stream already went past this board
 			offset = b.serverMs - Date.now(); // a phone with a wrong clock would otherwise stamp wrong times
 			board = b;
 			now = Date.now() + offset;
+			fullAt = Date.now();
 			if (Date.now() - boardSavedAt > 30_000) saveBoard();
-			const fired = newlyStarted(prevGuns, b.batches);
-			prevGuns = gunsOf(b.batches);
-			if (fired.length) {
-				announced = [...new Set([...announced, ...fired.map((x) => x.id)])];
-				// one toast however many went at once: "DUO Batch 4, 5 is GO"
-				const byCat = new Map<string, string[]>();
-				for (const x of fired) byCat.set(catName(x), [...(byCat.get(catName(x)) ?? []), x.name]);
-				const what = [...byCat].map(([c, ns]) => `${c} Batch ${ns.join(', ')}`).join(' · ');
-				toast(`● ${what} ${fired.length > 1 ? 'are' : 'is'} GO — gun ${clock(Math.max(...fired.map((x) => x.gun_ms ?? 0)))}`, { duration: TOAST_MS, ...loud('var(--start)', 'var(--background)', true) });
-				if (sound) alarm(); // one alarm however many went at once
-			}
+			announce(b.batches);
 			online = true;
 			err = '';
 		} catch {
@@ -601,32 +623,48 @@
 		busy = false;
 	}
 
-	// Server-sent events: the server pings on every change and the board is refetched at once. The slow poll
-	// below stays as a safety net; this loop reconnects by itself after a drop (a dead phone signal, a deploy).
+	// Server-sent patches: the server sends each change as it happens (a tap, a batch released, a team moved) and the board is
+	// patched in place. Only an unknown gap, a restart, or a phone that opens asks for the full board. The slow poll below stays as
+	// a safety net; this loop reconnects by itself after a drop (a dead phone signal, a deploy) and resumes from the last patch.
 	async function listen(signal: AbortSignal) {
 		while (!signal.aborted) {
 			if (key) {
 				try {
-					const res = await fetch(`/api/events/${slug}/board/stream`, { headers: { authorization: `Bearer ${key}` }, signal });
+					if (!board?.cursor) await refresh(); // the stream continues from a full board
+					const res = await fetch(`/api/events/${slug}/board/stream`, { headers: { authorization: `Bearer ${key}`, ...(board?.cursor ? { 'last-event-id': board.cursor } : {}) }, signal });
 					if (res.status === 401) badKey('That link is no longer valid. Ask the organizer for a new one.');
 					else if (res.ok && res.body) {
-						void refresh(); // whatever changed while we were disconnected
+						streamUp = true;
 						const rd = res.body.getReader();
 						const dec = new TextDecoder();
 						// the server sends a heartbeat every 15 s; 40 s of silence means a dead connection (sleep, lost signal) that never errors by itself
 						let dog: ReturnType<typeof setTimeout> | undefined;
 						const pet = () => (clearTimeout(dog), (dog = setTimeout(() => void rd.cancel().catch(() => {}), 40000)));
 						pet();
+						let buf = '';
 						for (;;) {
 							const { done, value } = await rd.read().finally(pet);
 							if (done) break;
-							if (dec.decode(value, { stream: true }).includes('data: update')) void refresh();
+							buf += dec.decode(value, { stream: true });
+							for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+								const frame = buf.slice(0, i);
+								buf = buf.slice(i + 2);
+								if (!frame.startsWith('data: ')) continue; // ": hb" heartbeats and ": open"
+								try {
+									const m = JSON.parse(frame.slice(6));
+									if (m.k === 'patch') applyPush(m);
+									else if (m.k === 'resync') void refresh();
+								} catch {
+									void refresh(); // a frame that does not parse: do not guess, fetch the board
+								}
+							}
 						}
 						clearTimeout(dog);
 					}
 				} catch {
 					/* dropped: retry below */
 				}
+				streamUp = false;
 			}
 			await new Promise((r) => setTimeout(r, 2000));
 		}
@@ -716,7 +754,8 @@
 		void keepAwake();
 		const live = new AbortController();
 		void listen(live.signal);
-		const poll = setInterval(refresh, 30000);
+		// with the stream open a full board is only a safety net (every 2 min); without it, every 30 s
+		const poll = setInterval(() => (!streamUp || Date.now() - fullAt > 120000) && void refresh(), 30000);
 		const push = setInterval(flush, 4000);
 		const beats = setInterval(beat, BEAT_MS);
 		const clockTick = setInterval(() => (now = Date.now() + offset), 1000);
