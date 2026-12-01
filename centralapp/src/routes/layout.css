@@ -6,6 +6,8 @@
 @import '../../node_modules/@fontsource/barlow-semi-condensed/latin-700.css';
 
 @custom-variant dark (&:is(.dark *));
+/* a phone on its side: too short for a sticky header (marshal page) */
+@custom-variant short (@media (max-height: 520px));
 
 /* Tyvek bib: cool paper, black print ink, square, flat. Same tokens as perstationapp. */
 :root {

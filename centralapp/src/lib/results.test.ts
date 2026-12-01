@@ -250,3 +250,48 @@ describe('readGuns (clock nobody started)', () => {
 		expect(c.readGuns).toEqual({});
 	});
 });
+
+describe('marshal OUT taps', () => {
+	// 101 is IN at Half at 301000 and OUT 200 s later; an OUT never moves a time
+	const withOut: R[] = [...rs, { pid: 1, station_id: 2, read_at_ms: 501000, out: true }, { pid: 1, station_id: 3, read_at_ms: 700000, out: true }];
+	it('leaves times and splits as they were, and adds the time spent at the checkpoint', () => {
+		const [before] = computeResults(cats, ps, st, rs, 'gun');
+		const [c] = computeResults(cats, ps, st, withOut, 'gun');
+		expect(c.rows.map((r) => [r.bib, r.time, r.finishAt])).toEqual(before.rows.map((r) => [r.bib, r.time, r.finishAt]));
+		expect(c.rows[0].splits).toEqual([{ station: 'Half', elapsed: 300000, dwell: 200000 }]);
+		expect(c.progress.find((p) => p.bib === '101')?.dwell).toEqual([null, 200000, null]);
+	});
+	it('an OUT with no IN is no split and no read', () => {
+		const [c] = computeResults(cats, ps, st, [...rs, { pid: 2, station_id: 2, read_at_ms: 400000, out: true }], 'gun');
+		expect(c.rows.find((r) => r.bib === '102')?.splits).toEqual([]);
+		expect(c.progress.find((p) => p.bib === '102')?.at[1]).toBeNull();
+	});
+});
+
+describe('marshal WAIT', () => {
+	// 102 queues at Half: WAIT at 400 s, IN at 440 s (40 s later), OUT at 470 s
+	const withWait: R[] = [...rs, { pid: 2, station_id: 2, read_at_ms: 400000, wait: true }, { pid: 2, station_id: 2, read_at_ms: 440000 }, { pid: 2, station_id: 2, read_at_ms: 470000, out: true }];
+	const b = (cats_ = cats, reads = withWait, cfg?: Parameters<typeof computeResults>[8]) => computeResults(cats_, ps, st, reads, 'own', undefined, undefined, [], cfg)[0];
+	it('the WAIT is the arrival (split); the time past lock + grace comes off the total', () => {
+		const c = b();
+		const r = c.rows.find((x) => x.bib === '102')!;
+		expect(r.splits).toEqual([{ station: 'Half', elapsed: 339000, dwell: 30000 }]); // dwell runs from the IN, not the WAIT
+		expect(r.wait).toBe(25000); // 40 s - (5 s lock + 10 s grace)
+		expect(r.time).toBe(580000 - 25000);
+		expect(c.progress.find((p) => p.bib === '102')?.waits).toEqual([null, 25000, null]);
+	});
+	it('IN within the grace: no wait', () => {
+		const quick: R[] = [...rs, { pid: 2, station_id: 2, read_at_ms: 400000, wait: true }, { pid: 2, station_id: 2, read_at_ms: 412000 }];
+		const r = b(cats, quick).rows.find((x) => x.bib === '102')!;
+		expect(r.wait).toBeUndefined();
+		expect(r.time).toBe(580000);
+	});
+	it("the Settings rule applies: 'all' counts the whole wait", () => {
+		const r = b(cats, withWait, { lockS: 5, graceS: 10, count: 'all' }).rows.find((x) => x.bib === '102')!;
+		expect(r.wait).toBe(40000);
+	});
+	it("adds to the organizer's hand-set wait", () => {
+		const c = computeResults(cats, ps.map((p) => (p.bib === '102' ? { ...p, waitMs: 60000 } : p)), st, withWait, 'own')[0];
+		expect(c.rows.find((x) => x.bib === '102')!.wait).toBe(85000);
+	});
+});

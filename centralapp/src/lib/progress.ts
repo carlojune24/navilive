@@ -12,6 +12,8 @@ export type ProgressRow = {
 	at: (number | null)[]; // first arrival (ms, clock time) at each course station, null = not reached yet
 	by: (string | null)[]; // who tagged that first read (marshal name or laptop), per course station
 	src: (string | null)[]; // how that read got in (rfid, marshal, station_manual, admin_manual, override), per course station
+	dwell?: (number | null)[]; // time from IN to OUT, per course station; only when the runner has an OUT tap
+	waits?: (number | null)[]; // marshal wait taken off the total, per course station; only when the runner waited somewhere
 	last: string | null; // the furthest station reached
 	missed: string[]; // course stations with no read although the runner has a read at a later one
 	division?: string; // teams only: Men, Women or Mix, from the members' genders
@@ -45,6 +47,8 @@ export type Person = {
 	first: Map<number, number>; // station id -> first valid read (ms)
 	by?: Map<number, string>; // station id -> device id of that read
 	src?: Map<number, string>; // station id -> how that read got in
+	dwell?: Map<number, number>; // station id -> ms from IN to OUT (marshal OUT taps)
+	waits?: Map<number, number>; // station id -> ms of marshal wait credited there
 	division?: string;
 	penalty?: number;
 	wait?: number;
@@ -59,7 +63,7 @@ export function buildProgress(course: CourseStation[], people: Person[]): Progre
 		const upTo = p.finished ? course.length - 1 : furthest;
 		const missed = course.filter((s, i) => i < upTo && at[i] === null && !(s.kind === 'start' && p.start !== null)).map((s) => s.name);
 		const state: ProgressState = p.finished ? 'finished' : furthest >= 0 || p.start !== null ? 'on-course' : 'not-started';
-		return { bib: p.bib, name: p.name, state, rank: p.rank, time: p.time, start: p.start, at, by: course.map((s) => p.by?.get(s.id) ?? null), src: course.map((s) => p.src?.get(s.id) ?? null), last: furthest >= 0 ? course[furthest].name : null, missed, ...(p.division ? { division: p.division } : {}), ...(p.penalty ? { penalty: p.penalty } : {}), ...(p.wait ? { wait: p.wait } : {}) };
+		return { bib: p.bib, name: p.name, state, rank: p.rank, time: p.time, start: p.start, at, by: course.map((s) => p.by?.get(s.id) ?? null), src: course.map((s) => p.src?.get(s.id) ?? null), last: furthest >= 0 ? course[furthest].name : null, missed, ...(p.dwell?.size ? { dwell: course.map((s) => p.dwell!.get(s.id) ?? null) } : {}), ...(p.waits?.size ? { waits: course.map((s) => p.waits!.get(s.id) ?? null) } : {}), ...(p.division ? { division: p.division } : {}), ...(p.penalty ? { penalty: p.penalty } : {}), ...(p.wait ? { wait: p.wait } : {}) };
 	});
 	const order = (r: ProgressRow) => (r.state === 'finished' ? 0 : r.state === 'on-course' ? 1 : 2);
 	const furthestIndex = (r: ProgressRow) => r.at.reduce<number>((m, t, i) => (t !== null ? i : m), -1);

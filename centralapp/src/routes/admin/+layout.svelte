@@ -98,7 +98,11 @@
 
 	// status strip: is data arriving, and how many stations are reporting (last 10 minutes)
 	const stations = $derived(((monitor.stationData ?? page.data.stationData)?.stations ?? []) as { last_in_ms: number | null }[]);
-	const laptops = $derived((monitor.laptops ?? page.data.laptops ?? []) as { last_seen_ms: number }[]);
+	// heartbeats come from station laptops and from marshal phones (app_version 'marshal'); they are counted apart
+	const devices = $derived((monitor.laptops ?? page.data.laptops ?? []) as { last_seen_ms: number; app_version?: string }[]);
+	const laptops = $derived(devices.filter((l) => l.app_version !== 'marshal'));
+	const phones = $derived(devices.filter((l) => l.app_version === 'marshal'));
+	const phonesOnline = $derived(phones.filter((l) => linkState(l.last_seen_ms, now) === 'online').length);
 	const online = $derived(laptops.filter((l) => linkState(l.last_seen_ms, now) === 'online').length);
 	const offline = $derived(laptops.filter((l) => linkState(l.last_seen_ms, now) === 'offline').length);
 	const lastIn = $derived(stations.reduce((m, s) => Math.max(m, Number(s.last_in_ms ?? 0)), 0) || null);
@@ -139,7 +143,7 @@
 	<nav class="flex flex-1 flex-col gap-1 overflow-y-auto px-3" aria-label="Admin">{@render nav(false)}</nav>
 	<div class="perf" aria-hidden="true"></div>
 	<div class="space-y-1 px-5 py-3 text-sm font-bold uppercase" role="status">
-		{#if ev && (stations.length || laptops.length)}
+		{#if ev && (stations.length || devices.length)}
 			<p class="flex items-center gap-2">
 				<span class="inline-block size-4 shrink-0 border-2 border-border" style="background:{receiving ? 'var(--start)' : 'transparent'}"></span>
 				{lastIn ? `Last read ${ago(lastIn, now)}` : 'No reads yet'}
@@ -153,6 +157,12 @@
 				<p class="flex items-center gap-2">
 					<span class="inline-block size-4 shrink-0 border-2 border-border" style="background:{reporting ? 'var(--start)' : 'transparent'}"></span>
 					{reporting} of {stations.length} stations reporting
+				</p>
+			{/if}
+			{#if phones.length}
+				<p class="flex items-center gap-2">
+					<span class="inline-block size-4 shrink-0 border-2 border-border" style="background:{phonesOnline === phones.length ? 'var(--start)' : phonesOnline ? 'var(--checkpoint)' : 'var(--finish)'}"></span>
+					{phonesOnline} of {phones.length} marshal phones online
 				</p>
 			{/if}
 		{/if}

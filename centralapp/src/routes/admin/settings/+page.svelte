@@ -66,6 +66,27 @@
 		{#if form?.themeSaved}<p class="font-bold" role="status">Theme saved.</p>{/if}
 	</section>
 
+	<section class="space-y-3 border-2 border-border bg-card p-4">
+		<h2 class="font-display text-3xl font-black uppercase">Marshal wait time</h2>
+		<p class="text-muted-foreground">
+			When a runner has to queue at a station, the marshal taps <b>WAIT</b>, then <b>IN</b> when they go in. Right after WAIT the card is locked, then a grace countdown runs: IN before it ends counts no wait. Past that, the wait is taken off the runner's total, on top of any wait set on Progress. Results always use the rule saved here, also for earlier events.
+		</p>
+		<form method="POST" action="?/marshalWait" use:enhance class="space-y-3">
+			<div class="flex flex-wrap gap-4">
+				<div class="w-40"><Label class={lbl} for="lockS">Lock (seconds)</Label><Input id="lockS" name="lockS" type="number" min="0" max="60" step="1" inputmode="numeric" value={data.waitCfg.lockS} class="mt-1 h-11 border-2" /></div>
+				<div class="w-40"><Label class={lbl} for="graceS">Grace (seconds)</Label><Input id="graceS" name="graceS" type="number" min="0" max="300" step="1" inputmode="numeric" value={data.waitCfg.graceS} class="mt-1 h-11 border-2" /></div>
+			</div>
+			<fieldset class="space-y-2">
+				<legend class={lbl}>What counts as wait</legend>
+				<label class="flex items-start gap-2"><input type="radio" name="count" value="after" checked={data.waitCfg.count === 'after'} class="mt-1 size-5" /><span>Only the time after lock + grace <span class="text-muted-foreground">(lock 5, grace 10: IN 40 s after WAIT counts 25 s)</span></span></label>
+				<label class="flex items-start gap-2"><input type="radio" name="count" value="all" checked={data.waitCfg.count === 'all'} class="mt-1 size-5" /><span>All of it, once past lock + grace <span class="text-muted-foreground">(IN 40 s after WAIT counts 40 s)</span></span></label>
+			</fieldset>
+			<Button type="submit" class="h-11 font-bold uppercase">Save wait rule</Button>
+		</form>
+		{#if form?.waitSaved}<p class="font-bold" role="status">Wait rule saved.</p>{/if}
+		{#if form?.waitError}<p class="font-bold text-destructive" role="alert">{form.waitError}</p>{/if}
+	</section>
+
 	<h2 class="font-display text-3xl font-black uppercase">Admin password</h2>
 
 	{#if form?.changed}
