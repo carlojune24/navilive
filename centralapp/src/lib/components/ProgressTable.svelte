@@ -7,8 +7,8 @@
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 
 	// Who has reached which station. `flags` (admin) also shows runners who skipped a station, so a missed read can be fixed.
-	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; still?: boolean };
-	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, still = false }: Props = $props();
+	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; onRemoveWait?: (r: ProgressRow, station: CourseStation) => void; still?: boolean };
+	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, onRemoveWait, still = false }: Props = $props();
 	const mins = (ms: number) => `${Math.round((ms / 60000) * 100) / 100} min`;
 	const showDivision = $derived(rows.some((r) => r.division)); // pageSize 0 = show every row
 
@@ -145,6 +145,7 @@
 									<DropdownMenu.Content align="end" sideOffset={4} class="z-50 min-w-52 border-2 border-border bg-popover p-1 text-popover-foreground shadow-lg">
 										{#if onPenalty}<DropdownMenu.Item onSelect={() => onPenalty(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{r.penalty ? `Penalty (+${mins(r.penalty)})` : 'Add penalty'}</DropdownMenu.Item>{/if}
 										{#if onWait}<DropdownMenu.Item onSelect={() => onWait(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{r.wait ? `Wait time (−${mins(r.wait)})` : 'Add wait time'}</DropdownMenu.Item>{/if}
+										{#if onRemoveWait}{#each course as s, i (s.id)}{#if r.waits?.[i] != null}<DropdownMenu.Item onSelect={() => onRemoveWait(r, s)} class="cursor-pointer px-3 py-2 font-bold text-destructive uppercase data-highlighted:bg-accent">Remove wait at {s.name} (−{mins(r.waits[i]!)})</DropdownMenu.Item>{/if}{/each}{/if}
 										{#if onOverride}<DropdownMenu.Item onSelect={() => onOverride(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{overridden?.(r.bib) ? 'Override ✓' : 'Override time'}</DropdownMenu.Item>{/if}
 									</DropdownMenu.Content>
 								</DropdownMenu.Portal>

@@ -801,6 +801,20 @@ export const actions = {
 		await q("select pg_notify('reads', $1)", [String(e.id)]); // open boards re-rank
 		return { checkpointSaved: bib };
 	},
+	// takes a marshal WAIT off one station: its WAIT taps are voided, so that station no longer takes time off the total.
+	// voided_by_admin: the station or marshal phone uploading the tap again does not bring it back
+	removeWait: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const f = await request.formData();
+		const bib = String(f.get('bib') ?? '').trim();
+		const station = Number(f.get('station'));
+		const [p] = await q<{ id: number }>('select id from participants where event_id=$1 and bib=$2', [e.id, bib]);
+		if (!p) return fail(404, { error: `No participant with bib ${bib}` });
+		const hit = await q(`update reads r set voided=true, voided_by_admin=true from participants p where p.id=$3 and r.event_id=$1 and r.station_id=$2 and r.is_wait and not r.voided and ${MATCH} returning r.id`, [e.id, station, p.id]);
+		if (!hit.length) return fail(404, { error: 'No wait at that station.' });
+		await q("select pg_notify('reads', $1)", [String(e.id)]); // open boards re-rank
+		return { waitRemoved: bib };
+	},
 	// minutes (0 clears it) for one runner or team: kind=penalty is added to the total time, kind=wait is taken off it
 	setPenalty: async ({ request, params }) => {
 		const e = await ev(params.slug);
