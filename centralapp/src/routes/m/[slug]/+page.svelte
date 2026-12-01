@@ -6,7 +6,8 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { applyLocal, gunsOf, marshalBeat, newlyStarted, parseWaitCfg, runnerState, seenBy, undoLocked, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
+	import { applyLocal, gunsOf, marshalBeat, newlyStarted, outsGained, parseWaitCfg, route, runnerState, seenBy, undoLocked, upNext, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
+	import { applyPatch, boardIsStale, changeNotes, patchVerdict, type Patch } from '$lib/boardDelta';
 	import { defaultCourse } from '$lib/progress';
 	import { hms, phTime } from '$lib/time';
 	import { Button } from '$lib/components/ui/button/index.js';
@@ -23,7 +24,7 @@
 	// at = first IN, out_at = first OUT at that station; either can be null
 	// at = arrival, out_at = first OUT, wait_at = first WAIT, in_at = first IN (after a WAIT, the tap that ended it)
 	type Tagged = { bib: string; station_id: number; at: number | null; out_at: number | null; wait_at?: number | null; in_at?: number | null };
-	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[]; waitCfg?: WaitCfg };
+	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[]; waitCfg?: WaitCfg; cursor?: string }; // cursor: the last patch this board includes
 	type Kind = 'in' | 'out' | 'wait'; // the three marshal taps
 	// out: the second tap at a station (check out); the first is the IN
 	type Queued = { bib: string; tag: string; read_at_ms: number; station: string; voided: boolean; by?: string; out?: boolean; wait?: boolean };
@@ -51,7 +52,7 @@
 	// the bottom bar: who is on the way, who is at the station now, who is done here, everyone
 	type View = 'incoming' | 'here' | 'done' | 'all';
 	const TABS: { id: View; label: string; icon: string; hint: string; empty: string }[] = [
-		{ id: 'incoming', label: 'Incoming', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. When a batch starts, its runners appear here.' },
+		{ id: 'incoming', label: 'Incoming', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. Runners appear when the gun fires (first station) or the station before taps them OUT.' },
 		{ id: 'here', label: 'Here', icon: '●', hint: 'Tap a runner when they LEAVE → OUT', empty: 'Nobody is IN here.' },
 		{ id: 'done', label: 'Done', icon: '✓', hint: 'Checked out. Tap Undo if it was a mistake.', empty: 'Nobody is done here yet.' },
 		{ id: 'all', label: 'All', icon: '≡', hint: 'Every runner. Tap to tag IN, tap again for OUT.', empty: 'No runners.' }
@@ -97,6 +98,9 @@
 		}
 		return m;
 	});
+	// the stations a runner is handed to, in order: their course without Start, where nobody marshals (the gun is that hand-off)
+	const startIds = $derived(new Set((board?.stations ?? []).filter((s) => s.kind === 'start').map((s) => s.id)));
+	const routeOfCat = (catId: number | null) => route((catId !== null ? courseOf.get(catId) : null) ?? course, (id) => startIds.has(id));
 	const cats = $derived(board?.categories ?? []);
 	const batchById = $derived(new Map((board?.batches ?? []).map((b) => [b.id, b])));
 	const catById = $derived(new Map(cats.map((c) => [c.id, c])));
@@ -158,7 +162,9 @@
 	/** Which bottom-bar list a runner belongs to now. A missed runner is done, but can still be tapped IN from Done. */
 	const inView = (p: Person, v: View) => {
 		const ph = phase(p);
-		if (v === 'incoming') return (ph === 'waiting' || ph === 'incoming' || ph === 'queued') && started(p);
+		// a runner is listed here once it is this station's turn: the gun for the first station, the OUT at the station before for the rest.
+		// Everyone else stays under All and search, so an unexpected arrival can still be tagged
+		if (v === 'incoming') return ph === 'queued' || ((ph === 'waiting' || ph === 'incoming') && stationId !== null && started(p) && upNext(p.bib, stationId, routeOfCat(p.category_id), outs, true));
 		if (v === 'here') return ph === 'in';
 		if (v === 'done') return ph === 'out' || ph === 'left' || ph === 'missed';
 		return true;
@@ -488,6 +494,8 @@
 	}
 
 	let pollSeq = 0;
+	let streamUp = false; // the patch stream is open: the full board is then only a slow safety net
+	let fullAt = 0;
 	let flushing = false;
 	async function flush() {
 		if (flushing || !queue.length || !key) return;
@@ -544,6 +552,56 @@
 		}
 	}
 
+	// one toast however many guns went at once: "DUO Batch 4, 5 is GO"
+	function announce(batches: Batch[]) {
+		const all = newlyStarted(prevGuns, batches);
+		prevGuns = gunsOf(batches);
+		announced = [...new Set([...announced, ...all.map((x) => x.id)])];
+		// only the first station after Start hears the gun; every later one is told when the station before sends the runners on
+		const fired = all.filter((x) => stationId !== null && routeOfCat(x.category_id)[0] === stationId);
+		if (!fired.length) return;
+		const byCat = new Map<string, string[]>();
+		for (const x of fired) byCat.set(catName(x), [...(byCat.get(catName(x)) ?? []), x.name]);
+		const what = [...byCat].map(([c, ns]) => `${c} Batch ${ns.join(', ')}`).join(' · ');
+		toast(`● ${what} ${fired.length > 1 ? 'are' : 'is'} GO — gun ${clock(Math.max(...fired.map((x) => x.gun_ms ?? 0)))}`, { duration: TOAST_MS, ...loud('var(--start)', 'var(--background)', true) });
+		if (sound) alarm(); // one alarm however many went at once
+	}
+
+	// a runner the station before has just sent on (its OUT is new on the board) and whose next station is this one: one toast per change
+	function handoff(prevTagged: Tagged[], nextTagged: Tagged[]) {
+		if (stationId === null || !board) return;
+		const groups = new Map<string, { label: string; bibs: string[] }>();
+		for (const o of outsGained(prevTagged, nextTagged)) {
+			const p = board.participants.find((x) => x.bib === o.bib);
+			if (!p) continue;
+			const r = routeOfCat(p.category_id);
+			if (r[r.indexOf(o.station_id) + 1] !== stationId || r.indexOf(o.station_id) === -1) continue;
+			const b = p.batch_id !== null ? batchById.get(p.batch_id) : undefined;
+			const from = board.stations.find((x) => x.id === o.station_id);
+			const key = `${b?.id ?? 0}|${o.station_id}`;
+			const g = groups.get(key) ?? groups.set(key, { label: `${b ? `${catName(b)} Batch ${b.name}` : 'Runners'} on the way from ${from ? shown(from) : 'the station before'}`, bibs: [] }).get(key)!;
+			g.bibs.push(p.bib);
+		}
+		if (!groups.size) return;
+		toast([...groups.values()].map((g) => `${g.label}: ${g.bibs.join(', ')}`).join(' · '), { duration: TOAST_MS, ...loud('var(--checkpoint)', 'var(--background)', true) });
+		if (sound) alarm();
+	}
+
+	// a patch from the stream: what changed since the last one, laid over the board. A gap or another server run asks for the full board.
+	function applyPush(p: Patch) {
+		if (!board) return void refresh();
+		const v = patchVerdict(board.cursor, p);
+		if (v === 'skip') return;
+		if (v === 'resync') return void refresh();
+		const prev = board;
+		board = applyPatch(prev, p);
+		announce(board.batches);
+		handoff(prev.tagged, board.tagged);
+		const notes = changeNotes(prev, board, p, who);
+		if (notes.length) toast(notes.length <= 3 ? notes.join(' · ') : `${notes.length} teams changed batch`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
+		if (Date.now() - boardSavedAt > 30_000) saveBoard();
+	}
+
 	async function load() {
 		if (!key) return;
 		const seq = ++pollSeq;
@@ -558,21 +616,15 @@
 			// a slow answer that a newer poll already overtook: applying it would re-announce a gun
 			// this page has handled, or hide one it has not
 			if (seq !== pollSeq) return;
+			if (boardIsStale(board?.cursor, b.cursor)) return; // a patch from the stream already went past this board
 			offset = b.serverMs - Date.now(); // a phone with a wrong clock would otherwise stamp wrong times
+			const before = board;
 			board = b;
 			now = Date.now() + offset;
+			fullAt = Date.now();
 			if (Date.now() - boardSavedAt > 30_000) saveBoard();
-			const fired = newlyStarted(prevGuns, b.batches);
-			prevGuns = gunsOf(b.batches);
-			if (fired.length) {
-				announced = [...new Set([...announced, ...fired.map((x) => x.id)])];
-				// one toast however many went at once: "DUO Batch 4, 5 is GO"
-				const byCat = new Map<string, string[]>();
-				for (const x of fired) byCat.set(catName(x), [...(byCat.get(catName(x)) ?? []), x.name]);
-				const what = [...byCat].map(([c, ns]) => `${c} Batch ${ns.join(', ')}`).join(' · ');
-				toast(`● ${what} ${fired.length > 1 ? 'are' : 'is'} GO — gun ${clock(Math.max(...fired.map((x) => x.gun_ms ?? 0)))}`, { duration: TOAST_MS, ...loud('var(--start)', 'var(--background)', true) });
-				if (sound) alarm(); // one alarm however many went at once
-			}
+			announce(b.batches);
+			if (before) handoff(before.tagged, b.tagged);
 			online = true;
 			err = '';
 		} catch {
@@ -601,32 +653,48 @@
 		busy = false;
 	}
 
-	// Server-sent events: the server pings on every change and the board is refetched at once. The slow poll
-	// below stays as a safety net; this loop reconnects by itself after a drop (a dead phone signal, a deploy).
+	// Server-sent patches: the server sends each change as it happens (a tap, a batch released, a team moved) and the board is
+	// patched in place. Only an unknown gap, a restart, or a phone that opens asks for the full board. The slow poll below stays as
+	// a safety net; this loop reconnects by itself after a drop (a dead phone signal, a deploy) and resumes from the last patch.
 	async function listen(signal: AbortSignal) {
 		while (!signal.aborted) {
 			if (key) {
 				try {
-					const res = await fetch(`/api/events/${slug}/board/stream`, { headers: { authorization: `Bearer ${key}` }, signal });
+					if (!board?.cursor) await refresh(); // the stream continues from a full board
+					const res = await fetch(`/api/events/${slug}/board/stream`, { headers: { authorization: `Bearer ${key}`, ...(board?.cursor ? { 'last-event-id': board.cursor } : {}) }, signal });
 					if (res.status === 401) badKey('That link is no longer valid. Ask the organizer for a new one.');
 					else if (res.ok && res.body) {
-						void refresh(); // whatever changed while we were disconnected
+						streamUp = true;
 						const rd = res.body.getReader();
 						const dec = new TextDecoder();
 						// the server sends a heartbeat every 15 s; 40 s of silence means a dead connection (sleep, lost signal) that never errors by itself
 						let dog: ReturnType<typeof setTimeout> | undefined;
 						const pet = () => (clearTimeout(dog), (dog = setTimeout(() => void rd.cancel().catch(() => {}), 40000)));
 						pet();
+						let buf = '';
 						for (;;) {
 							const { done, value } = await rd.read().finally(pet);
 							if (done) break;
-							if (dec.decode(value, { stream: true }).includes('data: update')) void refresh();
+							buf += dec.decode(value, { stream: true });
+							for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+								const frame = buf.slice(0, i);
+								buf = buf.slice(i + 2);
+								if (!frame.startsWith('data: ')) continue; // ": hb" heartbeats and ": open"
+								try {
+									const m = JSON.parse(frame.slice(6));
+									if (m.k === 'patch') applyPush(m);
+									else if (m.k === 'resync') void refresh();
+								} catch {
+									void refresh(); // a frame that does not parse: do not guess, fetch the board
+								}
+							}
 						}
 						clearTimeout(dog);
 					}
 				} catch {
 					/* dropped: retry below */
 				}
+				streamUp = false;
 			}
 			await new Promise((r) => setTimeout(r, 2000));
 		}
@@ -717,7 +785,8 @@
 		void keepAwake();
 		const live = new AbortController();
 		void listen(live.signal);
-		const poll = setInterval(refresh, 30000);
+		// with the stream open a full board is only a safety net (every 2 min); without it, every 30 s
+		const poll = setInterval(() => (!streamUp || Date.now() - fullAt > 120000) && void refresh(), 30000);
 		const push = setInterval(flush, 4000);
 		const beats = setInterval(beat, BEAT_MS);
 		const clockTick = setInterval(() => (now = Date.now() + offset), 1000);

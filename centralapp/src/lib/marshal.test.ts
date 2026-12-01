@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyLocal, batchState, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, stampShift, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
+import { applyLocal, batchState, outsGained, route, upNext, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, stampShift, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
 import { defaultCourse } from './progress';
 import { parseHeartbeat } from './heartbeat';
 
@@ -234,5 +234,39 @@ describe('marshal wait', () => {
 		const cfg = { lockS: 5, graceS: 10, count: 'all' as const };
 		expect(waitCredit(0, 40_000, cfg)).toBe(40_000);
 		expect(waitCredit(0, 15_000, cfg)).toBe(0);
+	});
+});
+
+describe('hand-off along the course', () => {
+	const r = route([1, 2, 3, 4], (id) => id === 1); // 1 = Start, then CP1, CP2, Finish
+	const outs = (...o: [string, number][]) => new Map(o.map(([bib, st]) => [bib, new Map([[st, 1]])]));
+	it('route drops Start, so the first station is the one after it', () => {
+		expect(r).toEqual([2, 3, 4]);
+	});
+	it('the first station is up next as soon as the gun fires, not before', () => {
+		expect(upNext('A', 2, r, outs(), true)).toBe(true);
+		expect(upNext('A', 2, r, outs(), false)).toBe(false);
+	});
+	it('a later station waits for the OUT at the station before it', () => {
+		expect(upNext('A', 3, r, outs(), true)).toBe(false); // gun fired, but CP1 has not sent them
+		expect(upNext('A', 3, r, outs(['A', 2]), true)).toBe(true);
+		expect(upNext('A', 4, r, outs(['A', 2]), true)).toBe(false); // CP2 has not sent them yet
+		expect(upNext('A', 4, r, outs(['A', 3]), true)).toBe(true);
+		expect(upNext('B', 3, r, outs(['A', 2]), true)).toBe(false); // someone else's OUT
+	});
+	it('a category that skips a station hands off to the one after it', () => {
+		const skip = route([1, 2, 4], (id) => id === 1);
+		expect(upNext('A', 4, skip, outs(['A', 2]), true)).toBe(true);
+		expect(upNext('A', 3, skip, outs(['A', 2]), true)).toBe(false); // not on this course
+	});
+	it('a station not on the route is never up next', () => {
+		expect(upNext('A', 1, r, outs(), true)).toBe(false);
+	});
+	it('outsGained finds only OUTs that are new', () => {
+		const before = [{ bib: 'A', station_id: 2, out_at: 10 }, { bib: 'B', station_id: 2, out_at: null }, { bib: 'C', station_id: 2 }];
+		const after = [{ bib: 'A', station_id: 2, out_at: 10 }, { bib: 'B', station_id: 2, out_at: 20 }, { bib: 'C', station_id: 2 }, { bib: 'D', station_id: 3, out_at: 30 }];
+		expect(outsGained(before, after)).toEqual([{ bib: 'B', station_id: 2 }, { bib: 'D', station_id: 3 }]);
+		expect(outsGained(after, after)).toEqual([]);
+		expect(outsGained(after, before)).toEqual([]);
 	});
 });
