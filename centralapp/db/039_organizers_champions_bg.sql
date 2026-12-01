@@ -2,7 +2,7 @@
 -- board's footer; organizers, partners and timing are shown on the full-screen Champions podium.
 alter table event_sponsors add column if not exists kind text not null default 'sponsor';
 alter table event_sponsors drop constraint if exists event_sponsors_kind;
-alter table event_sponsors add constraint event_sponsors_kind check (kind in ('organizer', 'partner', 'timing', 'sponsor'));
+alter table event_sponsors add constraint event_sponsors_kind check (kind in ('board', 'organizer', 'partner', 'timing', 'sponsor')); -- 'board': see 042 (every db/*.sql re-runs on each deploy, so this must allow it too)
 
 -- the background picture of the full-screen Champions podium (one per event; none = the moving dark red backdrop)
 create table if not exists event_champions_bg(
