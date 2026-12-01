@@ -23,6 +23,8 @@
 	import Printer from '@lucide/svelte/icons/printer';
 	import Handshake from '@lucide/svelte/icons/handshake';
 	import ScrollText from '@lucide/svelte/icons/scroll-text';
+	import ClipboardCheck from '@lucide/svelte/icons/clipboard-check';
+	import Footprints from '@lucide/svelte/icons/footprints';
 
 	let { children } = $props();
 	let now = $state(Date.now());
@@ -81,10 +83,12 @@
 		['starts', 'Starts', Play],
 		['stations', 'Stations', Flag],
 		['route', 'Route & map', MapIcon],
+		['ready', 'Race-day check', ClipboardCheck],
 		['progress', 'Progress', Route],
+		['sweep', 'Still on course', Footprints],
 		['results', 'Results', ListOrdered],
 		['awards', 'Awards', Trophy],
-		['sponsors', 'Sponsors', Handshake],
+		['sponsors', 'Sponsors & organizers', Handshake],
 		['reads', 'Reads', ListChecks],
 		['reports-trail', 'Reports', ScrollText],
 		['printables', 'Printables', Printer],

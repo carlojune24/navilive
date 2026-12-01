@@ -15,15 +15,21 @@ export const load = async ({ params, url, cookies }) => {
 	const has = routeCats.length > 0;
 	const admin = await sessionOk(cookies.get(SESSION_COOKIE));
 	const starts = await loadStarts(params.slug, admin);
-	const sponsors = await q<{ id: number; name: string; url: string; v: number }>(
-		'select s.id, s.name, s.url, (extract(epoch from s.updated_at)*1000)::float8 as v from event_sponsors s join events e on e.id=s.event_id where e.slug=$1 order by s.ord, s.id',
+	const logos = await q<{ id: number; name: string; url: string; kind: string; v: number }>(
+		'select s.id, s.name, s.url, s.kind, (extract(epoch from s.updated_at)*1000)::float8 as v from event_sponsors s join events e on e.id=s.event_id where e.slug=$1 order by s.ord, s.id',
 		[params.slug]
 	);
+	// sponsors go in the footer; organizers and partners (and the background) on the full-screen Champions podium
+	const sponsors = logos.filter((l) => l.kind === 'sponsor');
+	const organizers = logos.filter((l) => l.kind === 'organizer');
+	const partners = logos.filter((l) => l.kind === 'partner');
+	const timing = logos.filter((l) => l.kind === 'timing');
+	const [bg] = await q<{ v: number }>('select (extract(epoch from b.updated_at)*1000)::float8 as v from event_champions_bg b join events e on e.id=b.event_id where e.slug=$1', [params.slug]);
 	const set = await q<{ key: string; v: string }>("select key, case when key='logo' then md5(value) else value end as v from app_settings where key in ('logo','board_theme')");
 	const logoV = set.find((s) => s.key === 'logo')?.v ?? null;
 	const theme = set.find((s) => s.key === 'board_theme')?.v ?? 'default';
 	const view = v === 'awards' ? ('awards' as const) : v === 'progress' ? ('progress' as const) : v === 'map' && has ? ('map' as const) : v === 'start' && starts ? ('start' as const) : v === 'finish' ? ('finish' as const) : ('results' as const);
-	return { admin, hasRoute: has, routeCats, slug: params.slug, initial: r, starts, sponsors, logoV, theme, kiosk: url.searchParams.has('kiosk'), cycle, view };
+	return { admin, hasRoute: has, routeCats, slug: params.slug, initial: r, starts, sponsors, organizers, partners, timing, championsBg: bg?.v ?? null, logoV, theme, kiosk: url.searchParams.has('kiosk'), cycle, view };
 };
 
 /** Start view actions: organizer only, and only while the admin has the Start menu on. */

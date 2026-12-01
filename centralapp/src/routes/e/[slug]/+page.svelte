@@ -337,43 +337,70 @@
 <!-- with sponsors, a laptop or TV screen is locked to the screen height: only the board scrolls, so the sponsor strip always shows -->
 <div class="chakra theme-{data.theme} flex min-h-screen flex-col p-4 md:p-6 {data.sponsors.length ? 'md:h-screen md:overflow-hidden' : ''}">
 	{#if podium && cat}
-		<!-- full-screen podium for one award: 2nd · 1st · 3rd, any places beyond 3 listed underneath -->
-		<div bind:this={podiumEl} class="fixed inset-0 z-50 flex flex-col overflow-auto bg-background text-foreground" style="background-image: radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--accent) 45%, transparent), transparent 65%), radial-gradient(ellipse at 50% 100%, color-mix(in srgb, var(--primary) 18%, transparent), transparent 60%)" role="dialog" aria-modal="true" aria-label="{cat.name} {podium.name} champions">
-			<button type="button" onclick={closePodium} class="absolute top-4 right-4 z-10 border-2 border-border bg-card p-2 hover:bg-accent md:top-6 md:right-6" aria-label="Close and go back to the awards" title="Close (Esc)"><X class="size-8 md:size-10" strokeWidth={3} /></button>
-			<div class="m-auto w-full max-w-[110rem] px-4 py-10 md:px-10">
-				<div class="text-center">
-					<p class="text-xl font-bold tracking-[0.3em] uppercase opacity-80 md:text-2xl">{res.event}</p>
-					<h2 class="mt-2 font-display text-6xl leading-[0.85] font-black tracking-[0.15em] uppercase md:text-9xl">Champions</h2>
-					<p class="mt-3 text-2xl font-bold tracking-[0.25em] uppercase md:text-4xl">{cat.name} · {podium.name}</p>
+		<!-- full-screen Champions podium for one award (2nd · 1st · 3rd only). Its own dark red look whatever the board theme:
+		     a slowly moving red backdrop (or the organizer's Champions background), partner logos top left, organizer logos
+		     top center, timing logos top right (Admin > Sponsors & organizers). -->
+		<div bind:this={podiumEl} class="champs fixed inset-0 z-50 flex flex-col overflow-auto text-white" role="dialog" aria-modal="true" aria-label="{cat.name} {podium.name} champions">
+			{#if data.championsBg}
+				<div class="absolute inset-0 -z-10 bg-cover bg-center" style="background-image: linear-gradient(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.55)), url(/e/{data.slug}/champions-bg?v={data.championsBg})"></div>
+			{:else}
+				<!-- the seamless dark red loop (static/champions-loop.webm); the drifting CSS glows show underneath while it loads,
+				     and instead of it where the browser cannot play WebM or the viewer asked for reduced motion -->
+				<div class="glow absolute inset-0 -z-10 overflow-hidden" aria-hidden="true"><span class="b1"></span><span class="b2"></span><span class="b3"></span></div>
+				<video class="loop absolute inset-0 -z-10 size-full object-cover" src="/champions-loop.webm" autoplay muted loop playsinline disablepictureinpicture aria-hidden="true"></video>
+			{/if}
+			<button type="button" onclick={closePodium} class="close absolute top-4 right-4 z-10 rounded-full border border-white/25 bg-black/30 p-2 opacity-0 transition hover:bg-black/60 focus-visible:opacity-100 md:top-6 md:right-6" aria-label="Close and go back to the awards" title="Close (Esc)"><X class="size-7 md:size-9" strokeWidth={3} /></button>
+			<div class="m-auto flex w-full max-w-[110rem] flex-col px-[4vw] py-[3vh]">
+				<!-- logos: partners · organizers · timing -->
+				<div class="grid grid-cols-[1fr_auto_1fr] items-center gap-6">
+					<div class="flex flex-wrap items-center gap-4">
+						{#if data.partners.length}
+							<span class="text-xs font-bold tracking-wide uppercase md:text-sm">In partnership with</span>
+							{#each data.partners as s (s.id)}<img src="/e/{data.slug}/sponsor/{s.id}?v={s.v}" alt={s.name} title={s.name} class="h-10 w-auto max-w-44 object-contain md:h-[6vh]" />{/each}
+						{/if}
+					</div>
+					<div class="flex items-center justify-center gap-6">
+						{#each data.organizers as s (s.id)}<img src="/e/{data.slug}/sponsor/{s.id}?v={s.v}" alt={s.name} title={s.name} class="h-16 w-auto max-w-72 object-contain md:h-[12vh]" />{/each}
+					</div>
+					<div class="flex flex-wrap items-center justify-end gap-4">
+						{#if data.timing.length}
+							<span class="text-sm font-bold uppercase italic md:text-lg">Timing by:</span>
+							{#each data.timing as s (s.id)}<img src="/e/{data.slug}/sponsor/{s.id}?v={s.v}" alt={s.name} title={s.name} class="h-10 w-auto max-w-44 object-contain md:h-[6vh]" />{/each}
+						{/if}
+					</div>
 				</div>
-				<div class="mt-10 grid items-end gap-4 md:mt-16 md:grid-cols-3 md:gap-6">
+
+				<div class="mt-[2vh] text-center">
+					{#if !data.organizers.length}<p class="text-lg font-bold tracking-[0.3em] uppercase opacity-80 md:text-2xl">{res.event}</p>{/if}
+					<h2 class="title font-black uppercase">Champions</h2>
+					<p class="mt-[1vh] text-2xl font-bold uppercase md:text-[3.2vh]">{cat.name} {podium.name}</p>
+				</div>
+
+				<!-- 2 · 1 · 3, the champion highest -->
+				<div class="mx-auto mt-[4vh] grid w-full max-w-[75rem] items-start gap-6 md:grid-cols-3 md:gap-[2vw]">
 					{#each [2, 1, 3] as place (place)}
 						{@const w = podium.winners.find((x) => x.place === place)}
-						<section class="flex flex-col items-center gap-2 border-2 border-t-[6px] border-border bg-card/85 px-4 text-center {place === 1 ? 'order-first border-t-primary py-10 md:order-none md:py-16' : 'py-8 md:py-10'}">
-							<span class="font-display leading-[0.8] font-black {place === 1 ? 'text-8xl md:text-[10rem]' : 'text-7xl md:text-8xl'}" style="color: var(--{place === 1 ? 'gold' : place === 2 ? 'silver' : 'bronze'})">{place}</span>
-							<span class="text-lg font-bold tracking-[0.3em] uppercase md:text-xl">{placeWord(place)}</span>
+						<section class="card flex flex-col items-center px-[1.5vw] text-center {place === 1 ? 'order-first md:order-none' : place === 2 ? 'md:mt-[3vh]' : 'md:mt-[5.5vh]'}">
+							<span class="num font-black leading-none">{place}</span>
+							<span class="mt-[1vh] text-lg font-bold uppercase md:text-[1.9vh]">{placeWord(place)}</span>
+							<hr class="my-[2.5vh] w-[85%] border-white/50" />
 							{#if w}
-								{@render face(w.photo, w.bib, place === 1 ? 'mt-2 size-28 md:size-40' : 'mt-2 size-20 md:size-28')}
-								<div class="mt-2 space-y-1">
+								{@render face(w.photo, w.bib, 'mb-2 size-20 rounded-full md:size-[10vh]')}
+								<div class="space-y-[0.6vh]">
 									{#each w.members?.length ? w.members : [{ name: w.name || 'Bib ' + w.bib }] as m}
-										<p class="font-bold uppercase {place === 1 ? 'text-3xl md:text-5xl' : 'text-2xl md:text-4xl'}">{m.name}</p>
+										<p class="text-lg font-bold uppercase md:text-[2vh]">{m.name}</p>
 									{/each}
-									<p class="text-lg text-muted-foreground md:text-2xl">{w.members?.length && w.name ? `${w.name} · ` : ''}#{w.bib}{w.detail ? ` · ${w.detail}` : ''}</p>
 								</div>
-								<span class="mt-2 font-display leading-[0.85] font-black {place === 1 ? 'text-5xl md:text-7xl' : 'text-4xl md:text-6xl'}">{fmt(w.time)}</span>
+								<span class="time mt-[1.5vh] font-black italic">{fmt(w.time)}</span>
+								<p class="mt-[1.5vh] text-sm uppercase md:text-[1.6vh]">
+									{#if w.members?.length && w.name}Team : <b>{w.name}</b>{:else}#{w.bib}{/if}{w.detail ? ` · ${w.detail}` : ''}
+								</p>
 							{:else}
-								<span class="mt-4 text-2xl text-muted-foreground">—</span>
+								<span class="text-2xl opacity-60">—</span>
 							{/if}
 						</section>
 					{/each}
 				</div>
-				{#if podium.winners.some((x) => x.place > 3)}
-					<ol class="mx-auto mt-8 max-w-4xl divide-y-2 divide-border/30 border-2 border-border bg-card/85">
-						{#each podium.winners.filter((x) => x.place > 3) as w (w.bib)}
-							<li class="grid grid-cols-[3.5rem_1fr_auto] items-center gap-3 px-4 py-2 text-2xl md:text-3xl"><span class="font-display font-black">{w.place}</span><span class="truncate font-bold uppercase">{w.name || 'Bib ' + w.bib} <span class="font-normal text-muted-foreground">#{w.bib}</span></span><span class="font-display font-black">{fmt(w.time)}</span></li>
-						{/each}
-					</ol>
-				{/if}
 			</div>
 		</div>
 	{/if}
@@ -774,6 +801,113 @@
 		.fresh {
 			animation: none;
 			background: var(--fresh);
+		}
+	}
+	/* Champions podium: dark red, like a stage screen, whatever the board theme */
+	.champs {
+		background: #0a0000;
+		isolation: isolate;
+	}
+	.champs:hover .close {
+		opacity: 1;
+	}
+	.champs .title {
+		font-size: min(11vw, 9vh);
+		letter-spacing: 0.12em;
+		line-height: 1;
+		margin-top: 1vh;
+	}
+	/* transparent glassmorphism: the backdrop shows through with only a hint of frost and tint, a thin even white border
+	   and a soft shadow */
+	.champs .card {
+		position: relative;
+		overflow: hidden;
+		padding-top: 4vh;
+		padding-bottom: 4vh;
+		border-radius: 1.5rem;
+		background: linear-gradient(135deg, rgb(255 255 255 / 0.08), rgb(255 255 255 / 0.01));
+		-webkit-backdrop-filter: blur(4px);
+		backdrop-filter: blur(4px);
+		border: 1px solid rgb(255 255 255 / 0.32);
+		box-shadow: 0 1vh 4vh rgb(0 0 0 / 0.22);
+		text-shadow: 0 1px 8px rgb(0 0 0 / 0.3);
+	}
+	/* a faint light along the top edge, as on a glass pane */
+	.champs .card::after {
+		content: '';
+		position: absolute;
+		inset: 0 0 auto 0;
+		height: 1px;
+		background: linear-gradient(90deg, transparent, rgb(255 255 255 / 0.7), transparent);
+		pointer-events: none;
+	}
+	.champs .card > * {
+		position: relative;
+		z-index: 1;
+	}
+	.champs hr {
+		border-color: rgb(255 255 255 / 0.35);
+	}
+	.champs .num {
+		font-size: min(22vw, 13vh);
+	}
+	.champs .time {
+		font-size: min(9vw, 6vh);
+		line-height: 1;
+	}
+	/* the moving backdrop: three soft red glows drifting slowly over near-black, a seamless loop */
+	.glow {
+		background: radial-gradient(ellipse at 50% 55%, #3a0000 0%, #120000 55%, #050000 100%);
+	}
+	.glow span {
+		position: absolute;
+		border-radius: 50%;
+		filter: blur(9vmax);
+		mix-blend-mode: screen;
+		will-change: transform;
+	}
+	.glow .b1 {
+		width: 70vmax;
+		height: 55vmax;
+		left: 15%;
+		top: 20%;
+		background: rgb(150 0 0 / 0.5);
+		animation: drift1 18s ease-in-out infinite alternate;
+	}
+	.glow .b2 {
+		width: 50vmax;
+		height: 45vmax;
+		left: -10%;
+		top: -15%;
+		background: rgb(90 0 5 / 0.55);
+		animation: drift2 23s ease-in-out infinite alternate;
+	}
+	.glow .b3 {
+		width: 55vmax;
+		height: 45vmax;
+		right: -15%;
+		bottom: -20%;
+		background: rgb(170 10 5 / 0.3);
+		animation: drift3 27s ease-in-out infinite alternate;
+	}
+	@keyframes drift1 {
+		from { transform: translate(-8vw, -4vh) scale(1); }
+		to { transform: translate(10vw, 8vh) scale(1.15); }
+	}
+	@keyframes drift2 {
+		from { transform: translate(0, 0) scale(1.1); }
+		to { transform: translate(25vw, 15vh) scale(0.9); }
+	}
+	@keyframes drift3 {
+		from { transform: translate(0, 0) scale(0.9); }
+		to { transform: translate(-30vw, -12vh) scale(1.2); }
+	}
+	@media (prefers-reduced-motion: reduce) {
+		.glow span {
+			animation: none;
+		}
+		.champs .loop {
+			display: none;
 		}
 	}
 </style>

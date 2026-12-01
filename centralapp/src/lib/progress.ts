@@ -71,3 +71,26 @@ export function buildProgress(course: CourseStation[], people: Person[]): Progre
 		return a.bib.localeCompare(b.bib, undefined, { numeric: true });
 	});
 }
+
+export type OutRow = { bib: string; name: string; category: string; last: string; lastAt: number; raceMs: number | null };
+
+/**
+ * For the sweeper: who is still out there. `out` = seen on course but not finished, longest silent first.
+ * `noRead` = not one read since their start (a gun start makes everyone "on course"), so most likely never ran.
+ */
+export function stillOut(cats: { name: string; course: CourseStation[]; progress: ProgressRow[] }[]) {
+	const out: OutRow[] = [];
+	const noRead: { bib: string; name: string; category: string }[] = [];
+	for (const c of cats) {
+		const anyStarted = c.progress.some((r) => r.state !== 'not-started');
+		for (const r of c.progress) {
+			if (r.state === 'finished') continue;
+			const i = r.at.reduce<number>((m, t, k) => (t !== null ? k : m), -1);
+			if (i >= 0 && c.course[i]?.kind !== 'start') {
+				out.push({ bib: r.bib, name: r.name, category: c.name, last: c.course[i].name, lastAt: r.at[i]!, raceMs: r.start !== null ? r.at[i]! - r.start : null });
+			} else if (r.state === 'on-course' || anyStarted) noRead.push({ bib: r.bib, name: r.name, category: c.name });
+		}
+	}
+	out.sort((a, b) => a.lastAt - b.lastAt);
+	return { out, noRead };
+}

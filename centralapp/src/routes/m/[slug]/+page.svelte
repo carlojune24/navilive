@@ -367,7 +367,8 @@
 	onMount(() => {
 		deviceId = localStorage.getItem(K_DEVICE) ?? `M-${newDeviceId()}`;
 		localStorage.setItem(K_DEVICE, deviceId); // per device, so two marshals at one station never collide
-		const fromUrl = page.url.searchParams.get('k');
+		// the key travels in the #fragment, which the browser never sends, so it stays out of server logs; ?k= is for links already shared
+		const fromUrl = new URLSearchParams(page.url.hash.slice(1)).get('k') ?? page.url.searchParams.get('k');
 		if (fromUrl) {
 			localStorage.setItem(K_KEY, fromUrl);
 			replaceState(`/m/${slug}`, {}); // keep the key out of the address bar

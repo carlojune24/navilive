@@ -23,7 +23,7 @@ export async function stationOverview(eventId: number) {
 			        count(r.id) filter (where r.voided)::int as voided,
 			        count(distinct p.id)::int as runners,
 			        count(r.id) filter (where p.id is null)::int as unmatched,
-			        max(r.read_at_ms) as last_read_ms,
+			        max(r.read_at_ms) as last_read_ms, min(r.read_at_ms) filter (where not r.voided) as first_read_ms,
 			        (extract(epoch from max(r.ingested_at))*1000)::bigint as last_in_ms
 			 from stations s
 			 left join reads r on r.station_id=s.id

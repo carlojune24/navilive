@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildProgress, defaultCourse, resolveCourse, type CourseStation, type Person } from './progress';
+import { buildProgress, defaultCourse, resolveCourse, stillOut, type CourseStation, type Person, type ProgressRow } from './progress';
 
 const S = (id: number, name: string, kind: string, ord = id) => ({ id, name, kind, ord });
 // stations as they were added: Start, Finish, then a checkpoint added later (so it has the highest ord)
@@ -77,5 +77,26 @@ describe('buildProgress', () => {
 	it('a gun start stands in for the start read, so the start is not flagged', () => {
 		const r = buildProgress(course5k, [person('9', { start: 100, reads: { 3: 300 } })])[0];
 		expect(r.missed).toEqual([]);
+	});
+});
+
+describe('stillOut', () => {
+	const course = [S(1, 'Start', 'start'), S(3, 'CP1', 'checkpoint'), S(2, 'Finish', 'finish')];
+	const row = (bib: string, state: ProgressRow['state'], at: (number | null)[], start: number | null = 0): ProgressRow => ({ bib, name: bib, state, rank: null, time: null, start, at, by: [null, null, null], src: [null, null, null], last: null, missed: [] });
+	it('lists runners seen on course, longest silent first; finishers are left out', () => {
+		const r = stillOut([{ name: '5K', course, progress: [row('1', 'on-course', [0, 500, null]), row('2', 'on-course', [0, 300, null]), row('3', 'finished', [0, 200, 900])] }]);
+		expect(r.out.map((x) => [x.bib, x.last, x.lastAt, x.raceMs])).toEqual([['2', 'CP1', 300, 300], ['1', 'CP1', 500, 500]]);
+		expect(r.noRead).toEqual([]);
+	});
+	it('a runner with only a start read (or only the gun) has no read on course yet', () => {
+		const r = stillOut([{ name: '5K', course, progress: [row('4', 'on-course', [0, null, null]), row('5', 'on-course', [null, null, null])] }]);
+		expect(r.out).toEqual([]);
+		expect(r.noRead.map((x) => x.bib)).toEqual(['4', '5']);
+	});
+	it('not-started runners count only once someone in their category has started', () => {
+		const idle = stillOut([{ name: '10K', course, progress: [row('6', 'not-started', [null, null, null], null)] }]);
+		expect(idle.noRead).toEqual([]);
+		const going = stillOut([{ name: '10K', course, progress: [row('6', 'not-started', [null, null, null], null), row('7', 'on-course', [0, 100, null])] }]);
+		expect(going.noRead.map((x) => x.bib)).toEqual(['6']);
 	});
 });
