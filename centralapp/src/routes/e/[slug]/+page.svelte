@@ -84,6 +84,23 @@
 		// another category, another view, or the award went away (e.g. awards hidden again): close
 		if (podiumKey && (view !== 'awards' || !podium)) closePodium();
 	});
+	// Awards tabs: Overall, or Team age group with one bracket picked. Age-group award keys are 'M:25-29', 'F:25-29', 'X:25-29', 'A:25-29' (buildAwards)
+	const ageKey = /^([MFXA]):(.+)$/;
+	let awardTab = $state<'overall' | 'age'>('overall');
+	let bracket = $state<string | null>(null);
+	const brackets = $derived([...new Set((cat?.awards ?? []).flatMap((a) => a.key.match(ageKey)?.[2] ?? []))]);
+	const bracketShown = $derived(bracket && brackets.includes(bracket) ? bracket : (brackets[0] ?? null));
+	const shownAwards = $derived(
+		(cat?.awards ?? []).filter((a) => {
+			const m = a.key.match(ageKey);
+			return awardTab === 'age' && brackets.length ? m?.[2] === bracketShown : !m;
+		})
+	);
+	const awardTitle = (a: { key: string; name: string }) => {
+		const m = a.key.match(ageKey);
+		if (m) return m[1] === 'A' ? m[2] : `${({ M: 'Men', F: 'Women', X: 'Mixed' } as Record<string, string>)[m[1]]} · ${m[2]}`;
+		return ({ M: 'Overall Men', F: 'Overall Women', X: 'Overall Mixed' } as Record<string, string>)[a.key] ?? a.name;
+	};
 	const placeWord = (n: number) => (n === 1 ? 'Champion' : n === 2 ? 'Second' : n === 3 ? 'Third' : `${n}th`);
 	function zoomKeys(e: KeyboardEvent) {
 		if (podiumKey && e.key === 'Escape') return closePodium();
@@ -100,6 +117,39 @@
 		const rows = cat?.progress ?? [];
 		if (batchSel === 'all' || !catBatches.length) return rows;
 		return rows.filter((r) => (res.batchOf[r.bib] ?? null) === (batchSel === 'none' ? null : batchSel));
+	});
+	// the picked batch as its number (1 = the first batch), '' for All / No batch
+	const batchNo = $derived(typeof batchSel === 'number' ? catBatches.findIndex((b) => b.id === batchSel) + 1 || '' : '');
+	function pickBatchNo(e: Event) {
+		const el = e.currentTarget as HTMLInputElement;
+		const n = Math.round(Number(el.value));
+		if (!Number.isFinite(n) || el.value === '') return void (el.value = String(batchNo));
+		const i = Math.min(catBatches.length, Math.max(1, n)) - 1; // kept to 1 … last batch
+		batchSel = catBatches[i].id;
+		batchCycle = false;
+		el.value = String(i + 1);
+	}
+	// Cycle batches: every 10 s the next batch still on course; a batch whose runners have all finished is left out
+	let batchCycle = $state(false);
+	const liveBatches = $derived(
+		catBatches.filter((b) => {
+			const rs = (cat?.progress ?? []).filter((r) => res.batchOf[r.bib] === b.id);
+			return rs.some((r) => r.state !== 'finished');
+		})
+	);
+	const nextLive = () => {
+		const list = liveBatches;
+		if (!list.length) return void (batchCycle = false);
+		batchSel = list[(list.findIndex((b) => b.id === batchSel) + 1) % list.length].id;
+	};
+	function toggleCycle() {
+		batchCycle = !batchCycle;
+		if (batchCycle && !liveBatches.some((b) => b.id === batchSel)) nextLive();
+	}
+	$effect(() => {
+		if (!batchCycle) return;
+		const t = setInterval(() => untrack(nextLive), 10000);
+		return () => clearInterval(t);
 	});
 	// with All batches picked, a Batch column says which batch each runner is in
 	const latestRows = $derived(
@@ -404,47 +454,55 @@
 			</div>
 		</div>
 	{/if}
-	<header class="flex flex-wrap items-center justify-between gap-4 border-b-2 border-border pb-4">
-		<div>
+	<header class="flex flex-wrap items-start justify-between gap-4">
+		<div class="min-w-0">
+			<div class="flex items-center gap-3 md:gap-4">
+				<!-- the event's own board logo (Admin > Sponsors & organizers), else the app logo (Settings) -->
+				{#each data.boardLogos as s (s.id)}<img src="/e/{data.slug}/sponsor/{s.id}?v={s.v}" alt={s.name} title={s.name} class="w-auto max-w-80 object-contain {data.kiosk ? 'h-20 md:h-32' : 'h-14 md:h-20'}" />{:else}{#if data.logoV}<img src="/logo?v={data.logoV}" alt="" class="w-auto max-w-48 object-contain {data.kiosk ? 'h-16 md:h-24' : 'h-12 md:h-16'}" />{/if}{/each}
+				<h1 class="font-display leading-[0.85] font-black uppercase italic {data.kiosk ? 'text-5xl md:text-8xl' : 'text-4xl md:text-7xl'}">{res.event}</h1>
+			</div>
+			{#if cat && view !== 'finish' && view !== 'map' && view !== 'start'}
+				<p class="mt-3 uppercase italic {data.kiosk ? 'text-lg md:text-2xl' : 'text-sm md:text-base'}">
+					Ranked by: <b>{cat.rankBy === 'finish' ? 'First across the finish line' : cat.rankBy === 'chip' || mode === 'own' ? 'Shortest time from own start' : 'Shortest time by category'}</b>
+				</p>
+			{/if}
+		</div>
+		<div class="flex flex-col items-end gap-2">
+			{#if data.timing.length}
+				<div class="flex items-center gap-3">
+					<span class="font-bold uppercase italic {data.kiosk ? 'text-lg md:text-2xl' : 'text-sm md:text-base'}">Timing by:</span>
+					{#each data.timing as s (s.id)}<img src="/e/{data.slug}/sponsor/{s.id}?v={s.v}" alt={s.name} title={s.name} class="w-auto max-w-44 object-contain {data.kiosk ? 'h-12 md:h-16' : 'h-10 md:h-12'}" />{/each}
+				</div>
+			{/if}
 			<!-- the big screen is read from across the venue: everything up here is larger there -->
-			<p class="flex flex-wrap items-center gap-x-2 font-bold tracking-widest uppercase {data.kiosk ? 'text-xl md:text-3xl' : 'text-sm'}" role="status">
-				<span class="inline-block border-2 border-border {data.kiosk ? 'size-5 md:size-7' : 'size-3.5'}" style="background:{connected ? 'var(--start)' : 'var(--finish)'}"></span>
+			<p class="flex flex-wrap items-center gap-x-2 font-bold tracking-widest uppercase {data.kiosk ? 'text-lg md:text-2xl' : 'text-xs'}" role="status">
+				<span class="inline-block rounded-full {data.kiosk ? 'size-4 md:size-5' : 'size-2.5'}" style="background:{connected ? 'var(--start)' : 'var(--finish)'}"></span>
 				{connected ? 'Live' : 'Reconnecting…'}
 				<span class="font-normal tracking-normal text-muted-foreground normal-case">· {agoText}</span>
 			</p>
-			<h1 class="font-display leading-[0.85] font-black uppercase {data.kiosk ? 'text-5xl md:text-7xl' : 'text-4xl md:text-6xl'}">{res.event}</h1>
 		</div>
-		{#if data.logoV}<img src="/logo?v={data.logoV}" alt="" class="w-auto max-w-48 object-contain {data.kiosk ? 'h-16 md:h-24' : 'h-12 md:h-16'}" />{/if}
 	</header>
 
-	<div class="mt-4 flex flex-wrap items-center gap-2">
+	<div class="mt-4 flex flex-wrap items-center gap-3">
 		<!-- the Finish view covers every category, so the category buttons are hidden there -->
-		<div class="flex flex-wrap gap-2 {view === 'finish' ? 'hidden' : ''}" role="tablist" aria-label="Categories">
+		<div class="pills {view === 'finish' ? 'hidden' : ''}" role="tablist" aria-label="Categories">
 			{#each res.categories as c (c.id)}
-				<button
-					role="tab"
-					aria-selected={view !== 'finish' && c.id === cat?.id}
-					onclick={() => pick(c.id)}
-					class="border-2 border-border font-bold uppercase {data.kiosk ? 'h-16 px-6 text-3xl md:h-20 md:text-4xl' : 'h-12 px-4 text-lg'} {view !== 'finish' && c.id === cat?.id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}"
-				>
+				<button role="tab" aria-selected={view !== 'finish' && c.id === cat?.id} onclick={() => pick(c.id)} class={data.kiosk ? 'h-14 px-6 text-2xl md:h-16 md:text-3xl' : ''}>
 					{c.name} <span class="opacity-70">{c.rows.length}</span>
 				</button>
 			{/each}
 		</div>
 		{#if !data.kiosk}
-			<div class="ml-auto flex flex-wrap gap-2">
-				<div class="flex" role="group" aria-label="Show">
+			<div class="ml-auto flex flex-wrap gap-3">
+				<div class="pills" role="group" aria-label="Show">
 					{#each [['results', 'Results'], ['awards', 'Awards'], ['progress', 'Progress'], ...(data.hasRoute ? [['map', 'Map']] : []), ...(starts ? [['start', 'Start']] : []), ['finish', 'Finish']] as [v, label]}
-						<button
-							aria-pressed={view === v}
-							onclick={() => (view = v as typeof view)}
-							class="h-12 border-2 border-border px-4 font-bold uppercase {view === v ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}"
-							>{label}</button
-						>
+						<button aria-pressed={view === v} onclick={() => (view = v as typeof view)}>{label}</button>
 					{/each}
 				</div>
-				<a href="/e/{data.slug}/wall" class="flex h-12 items-center border-2 border-border bg-card px-4 font-bold uppercase hover:bg-accent">Finish wall</a>
-				<a href="?kiosk&mode={mode}&cycle={cycleSec}&view={view}&cat={active}{zoom === 1 ? '' : `&zoom=${zoom}`}{showLatest ? '&latest=1' : ''}" class="flex h-12 items-center border-2 border-border bg-card px-4 font-bold uppercase hover:bg-accent">Big screen</a>
+				<div class="pills">
+					<a href="/e/{data.slug}/wall">Finish wall</a>
+					<a href="?kiosk&mode={mode}&cycle={cycleSec}&view={view}&cat={active}{zoom === 1 ? '' : `&zoom=${zoom}`}{showLatest ? '&latest=1' : ''}">Big screen</a>
+				</div>
 			</div>
 		{:else}
 			<div class="ml-auto opacity-25 transition-opacity hover:opacity-100 focus-within:opacity-100">{@render zoomControls()}</div>
@@ -452,10 +510,11 @@
 		{/if}
 	</div>
 
-	<main class="mt-4 border-2 border-border bg-card {data.sponsors.length ? 'md:min-h-0 md:flex-1 md:overflow-y-auto' : ''}">
+	<!-- Awards: the category banner and the award cards sit straight on the backdrop; every other view is one rounded card with a red top band -->
+	<main class="mt-6 {view === 'awards' && cat ? '' : 'rounded-[1.5rem] border border-foreground/20 bg-card'} {data.sponsors.length ? 'noscroll md:min-h-0 md:flex-1 md:overflow-y-auto' : ''}">
 		{#if view === 'finish'}
 			<!-- FINISH: the latest across the finish line in any category, newest on top. Times are unofficial until verified -->
-			<div class="flex flex-wrap items-center justify-between gap-3 bg-primary px-4 py-2 text-primary-foreground">
+			<div class="flex flex-wrap items-center justify-between gap-3 rounded-t-[1.4rem] bg-primary px-6 py-3 text-primary-foreground">
 				<h2 class="font-display font-black uppercase {data.kiosk ? 'text-5xl md:text-8xl' : 'text-4xl md:text-6xl'}">Finish line</h2>
 				<div class="flex flex-wrap items-center gap-3">
 					<p class="font-bold tracking-wide uppercase {data.kiosk ? 'text-xl md:text-3xl' : 'text-lg'}">All categories · times are unofficial</p>
@@ -497,7 +556,7 @@
 			<div class="relative h-[calc(100vh-2rem)] min-h-[600px]"><RouteMap slug={data.slug} category={cat?.id ?? null} /></div>
 		{:else if view === 'start' && sc}
 			<!-- START: roll runners into the next batch, then start each batch from its card -->
-			<div class="flex flex-wrap items-center justify-between gap-3 bg-primary px-4 py-2 text-primary-foreground">
+			<div class="flex flex-wrap items-center justify-between gap-3 rounded-t-[1.4rem] bg-primary px-6 py-3 text-primary-foreground">
 				<h2 class="font-display text-4xl font-black uppercase md:text-6xl">{sc.name} start</h2>
 				<p class="text-lg font-bold tracking-wide uppercase">{sc.freeCount} not yet in a batch · {sc.batches.length} batch{sc.batches.length === 1 ? '' : 'es'}</p>
 			</div>
@@ -537,21 +596,19 @@
 		{:else if !cat}
 			<p class="p-10 text-2xl text-muted-foreground">No participants registered for this event yet.</p>
 		{:else}
-			<div class="relative flex items-center justify-between bg-primary px-4 py-2 text-primary-foreground">
+			<div class="relative flex flex-wrap items-center justify-between gap-x-6 gap-y-1 overflow-hidden bg-primary px-6 py-3 text-primary-foreground md:px-8 {view === 'awards' ? 'rounded-full' : 'rounded-t-[1.4rem]'}">
 				{#if auto}
 					<div class="countdown absolute bottom-0 left-0 h-1.5 bg-primary-foreground" style="width:{(remaining / cycleSec) * 100}%" aria-hidden="true"></div>
 				{/if}
-				<h2 class="font-display text-4xl font-black uppercase md:text-6xl">{cat.name}</h2>
+				<h2 class="font-display text-3xl font-black uppercase italic md:text-5xl">{cat.name}</h2>
 				<div class="flex flex-wrap items-center justify-end gap-x-4 gap-y-1">
 					{#if clockMs !== null}<span class="font-display text-4xl leading-none font-black tabular-nums md:text-6xl" title="Race clock, from the gun start">{fmt(clockMs)}</span>{/if}
-					<p class="text-lg font-bold tracking-wide uppercase">{cat.rows.length} finished{cat.held ? ` (+${cat.held} being verified)` : ''} · {cat.started} started · {cat.total} registered</p>
+					<p class="text-sm font-bold tracking-wide uppercase italic md:text-lg">{cat.rows.length} finished{cat.held ? ` (+${cat.held} being verified)` : ''} <span class="mx-2">◆</span> {cat.started} started <span class="mx-2">◆</span> {cat.total} registered</p>
 				</div>
 			</div>
-			<p class="border-b-2 border-border/15 bg-card px-4 py-2 text-lg">
-				<span class="font-bold tracking-wide uppercase">Ranked by:</span>
-				{cat.rankBy === 'finish' ? 'first across the finish line (clock time)' : cat.rankBy === 'chip' || mode === 'own' ? "shortest time from each runner's own start read" : 'shortest time from the category or batch start'}
-				{#if cat.provisional && cat.rows.length}<span class="font-bold"> · Finish times shown batch by batch. Places can still change until every batch is released.</span>{/if}
-			</p>
+			{#if cat.provisional && cat.rows.length}
+				<p class="px-6 py-2 text-lg font-bold">Finish times shown batch by batch. Places can still change until every batch is released.</p>
+			{/if}
 			{#if cat.noStart}
 				<p class="border-b-2 border-border/15 bg-card px-4 py-2 text-lg font-bold text-destructive" role="alert">
 					{cat.noStart} {cat.noStart === 1 ? 'runner has' : 'runners have'} crossed the finish but {cat.noStart === 1 ? 'has' : 'have'} no start time — press Start for this category, or add their start read on the Reads page.
@@ -563,23 +620,41 @@
 					<p class="mt-3 text-2xl text-muted-foreground">The winners will be announced at the ceremony. Results are on the Results view.</p>
 				</div>
 			{:else if view === 'awards'}
-				<div class="grid gap-4 p-4 md:grid-cols-2 xl:grid-cols-3">
-					{#each cat.awards as a (a.key)}
-						<section class="border-2 border-border">
-							<h3 class="flex items-center justify-between gap-2 bg-primary px-3 py-1 font-display text-3xl font-black text-primary-foreground uppercase md:text-4xl">
-								{a.name}
-								<button type="button" onclick={() => openPodium(a.key)} class="shrink-0 p-1 hover:opacity-70" title="Show {a.name} full screen" aria-label="Show {a.name} full screen"><Maximize class="size-6 md:size-7" strokeWidth={3} /></button>
+				{#if brackets.length}
+					<!-- Overall (overall, men/women/mixed, youngest/oldest, custom) or one age group at a time -->
+					<div class="mt-6 flex flex-wrap items-center justify-between gap-3">
+						<div class="pills" role="tablist" aria-label="Awards">
+							<button role="tab" aria-selected={awardTab === 'overall'} onclick={() => (awardTab = 'overall')}>Overall</button>
+							<button role="tab" aria-selected={awardTab === 'age'} onclick={() => (awardTab = 'age')}>Team age group</button>
+						</div>
+						<div class="pills {awardTab === 'overall' ? 'opacity-50' : ''}" role="tablist" aria-label="Age group">
+							{#each brackets as b (b)}
+								<button role="tab" aria-selected={awardTab === 'age' && b === bracketShown} onclick={() => ((awardTab = 'age'), (bracket = b))}>{b}</button>
+							{/each}
+						</div>
+					</div>
+				{/if}
+				<div class="mt-6 grid gap-5 md:grid-cols-2 xl:grid-cols-3">
+					{#each shownAwards as a (a.key)}
+						<section class="award">
+							<h3 class="flex items-center justify-between gap-2 bg-primary px-6 py-3 font-display text-3xl font-black text-primary-foreground uppercase italic md:text-4xl">
+								{awardTitle(a)}
+								<button type="button" onclick={() => openPodium(a.key)} class="shrink-0 p-1 hover:opacity-70" title="Show {a.name} full screen" aria-label="Show {a.name} full screen"><Maximize class="size-6 md:size-7" strokeWidth={2.5} /></button>
 							</h3>
-							<ol>
+							<ol class="py-2">
 								{#each a.winners as w (w.bib)}
-									<li animate:flip={slide} class="grid grid-cols-[2.5rem_1fr_auto] items-center gap-3 border-b-2 border-border/15 px-3 py-2 last:border-b-0 md:grid-cols-[3.5rem_1fr_auto]">
-										<span class="font-display text-5xl leading-[0.85] font-black">{w.place}</span>
-										<span class="flex min-w-0 items-center gap-2">
-											{@render face(w.photo, w.bib, 'size-10 md:size-14')}
-											<span class="truncate text-xl font-bold uppercase md:text-2xl">{w.name || 'Bib ' + w.bib}<span class="ml-2 font-normal text-muted-foreground">#{w.bib}{w.detail ? ` · ${w.detail}` : ''}</span></span>
-											{#if w.place <= 3}{@render medal(w.place, 'size-6 md:size-8')}{/if}
+									<li animate:flip={slide} class="grid grid-cols-[2.5rem_1fr_auto] items-center gap-3 px-6 py-3">
+										<span class="font-display text-4xl leading-none font-black italic">{w.place}</span>
+										<span class="flex min-w-0 items-center gap-3">
+											{@render face(w.photo, w.bib, 'size-12 rounded-full')}
+											<span class="min-w-0">
+												<span class="block w-fit max-w-full border-b border-foreground/40 pb-1">
+													{#each w.members?.length ? w.members : [{ name: w.name || 'Bib ' + w.bib }] as m}<span class="block truncate text-base leading-tight font-black uppercase italic md:text-lg">{m.name}</span>{/each}
+												</span>
+												<span class="mt-1 block truncate text-xs uppercase italic md:text-sm">{w.members?.length && w.name ? w.name : `#${w.bib}`}{w.detail ? ` · ${w.detail}` : ''}</span>
+											</span>
 										</span>
-										<span class="font-display text-3xl leading-[0.85] font-black md:text-4xl">{fmt(w.time)}</span>
+										<span class="font-display text-4xl leading-none font-black italic md:text-5xl">{fmt(w.time)}</span>
 									</li>
 								{/each}
 							</ol>
@@ -599,13 +674,20 @@
 				{#if !data.kiosk}
 					<div class="flex flex-wrap items-center gap-2 border-b-2 border-border/15 px-4 py-3">
 						{#if catBatches.length}
-							<div class="flex flex-wrap gap-2" role="tablist" aria-label="Batch">
-								{#each [['all', 'All batches'], ...catBatches.map((b) => [b.id, b.name]), ['none', 'No batch']] as [id, label]}
-									<button type="button" role="tab" aria-selected={id === batchSel} onclick={() => (batchSel = id as typeof batchSel)} class="h-11 border-2 border-border px-4 text-lg font-bold uppercase {id === batchSel ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">{label}</button>
+							<div class="pills" role="tablist" aria-label="Batch">
+								{#each [['all', 'All batches'], ['none', 'No batch']] as [id, label]}
+									<button type="button" role="tab" aria-selected={id === batchSel} onclick={() => ((batchSel = id as typeof batchSel), (batchCycle = false))}>{label}</button>
 								{/each}
 							</div>
+							<!-- one batch by its number, 1 to the last batch -->
+							<label class="pills items-center px-4 font-extrabold uppercase italic">
+								Batch
+								<input type="number" min="1" max={catBatches.length} step="1" value={batchNo} onchange={pickBatchNo} aria-label="Batch number, 1 to {catBatches.length}" class="mx-2 h-9 w-20 rounded-lg border bg-background px-2 text-center not-italic {batchNo ? 'border-primary ring-2 ring-primary' : 'border-foreground/25'}" />
+								of {catBatches.length}
+							</label>
+							<div class="pills"><button type="button" aria-pressed={batchCycle} onclick={toggleCycle} disabled={!liveBatches.length} title="Shows each batch still on course for 10 seconds; batches whose runners have all finished are skipped">Cycle batches {batchCycle ? 'on' : 'off'} · {liveBatches.length} running</button></div>
 						{/if}
-						<button type="button" aria-pressed={showLatest} onclick={() => (showLatest = !showLatest)} class="ml-auto h-11 border-2 border-border px-4 text-lg font-bold uppercase {showLatest ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">Latest finishers {showLatest ? 'on' : 'off'}</button>
+						<div class="pills ml-auto"><button type="button" aria-pressed={showLatest} onclick={() => (showLatest = !showLatest)}>Latest finishers {showLatest ? 'on' : 'off'}</button></div>
 						{@render zoomControls()}
 					</div>
 				{/if}
@@ -674,7 +756,8 @@
 	{#if data.sponsors.length}
 		<!-- sponsors, in the organizer's order (Admin > Sponsors); sits at the bottom of the screen when the board is short -->
 		<footer class="mt-auto shrink-0 pt-3" aria-label="Sponsors">
-			<div class="border-2 border-border bg-[#101116] px-4 py-2 text-white">
+			<!-- the logos are made for a dark backdrop: the Garage board is one already, other themes get a dark strip -->
+			<div class="rounded-2xl px-4 py-2 text-white {data.theme === 'garage' ? '' : 'bg-[#101116]'}">
 				<ul class="flex flex-wrap items-center justify-center gap-x-10 gap-y-2">
 					{#each data.sponsors as s (s.id)}
 						{@const logo = `/e/${data.slug}/sponsor/${s.id}?v=${s.v}`}
@@ -802,6 +885,53 @@
 			animation: none;
 			background: var(--fresh);
 		}
+	}
+	/* the board still scrolls (wheel, touch, keys) but shows no scrollbar */
+	.noscroll {
+		scrollbar-width: none;
+	}
+	.noscroll::-webkit-scrollbar {
+		display: none;
+	}
+	/* a rounded group of buttons or links (menus, categories, award tabs); the picked one is filled */
+	.pills {
+		display: flex;
+		flex-wrap: wrap;
+		overflow: hidden;
+		border-radius: 1rem;
+		border: 1px solid color-mix(in oklab, var(--foreground) 25%, transparent);
+		background: color-mix(in oklab, var(--card) 60%, transparent);
+	}
+	.pills > :global(button),
+	.pills > :global(a) {
+		display: flex;
+		align-items: center;
+		gap: 0.4em;
+		min-height: 2.75rem;
+		padding: 0 1.1rem;
+		font-weight: 800;
+		font-style: italic;
+		text-transform: uppercase;
+		white-space: nowrap;
+	}
+	.pills > :global(:hover) {
+		background: var(--accent);
+		color: var(--accent-foreground);
+	}
+	.pills > :global([aria-selected='true']),
+	.pills > :global([aria-pressed='true']) {
+		background: var(--primary);
+		color: var(--primary-foreground);
+	}
+	/* an award card: red header, dark see-through body, thin light border (the Champions glass, toned down) */
+	.award {
+		overflow: hidden;
+		border-radius: 1.5rem;
+		border: 1px solid color-mix(in oklab, var(--foreground) 22%, transparent);
+		background: linear-gradient(160deg, color-mix(in oklab, var(--card) 85%, transparent), color-mix(in oklab, var(--background) 70%, transparent));
+		-webkit-backdrop-filter: blur(6px);
+		backdrop-filter: blur(6px);
+		box-shadow: 0 1rem 2.5rem rgb(0 0 0 / 0.3);
 	}
 	/* Champions podium: dark red, like a stage screen, whatever the board theme */
 	.champs {

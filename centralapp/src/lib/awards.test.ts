@@ -205,6 +205,14 @@ describe('mixed teams', () => {
 		expect(bibs(a, 'M')).toEqual(['D2']);
 		expect(bibs(buildAwards(teams, opts(withCat({ mixed: false }))), 'X')).toBeUndefined();
 	});
+	it('each age group has a Mixed award too, on unless the bracket turns it off', () => {
+		const teams = [mk('D1', 100, 'X', 31), mk('D2', 110, 'M', 32), mk('D3', 120, 'X', 35), mk('D4', 130, 'X', 22)];
+		const own = (mixed?: boolean) => opts(withCat({ brackets: [{ min: 30, max: 39, men: true, women: true, ...(mixed === undefined ? {} : { mixed }) }] }));
+		const a = buildAwards(teams, own());
+		expect(bibs(a, 'X:30-39')).toEqual(['D1', 'D3']);
+		expect(a.find((x) => x.key === 'X:30-39')?.name).toBe('Mixed 30-39');
+		expect(bibs(buildAwards(teams, own(false)), 'X:30-39')).toBeUndefined();
+	});
 });
 
 describe('team division', () => {

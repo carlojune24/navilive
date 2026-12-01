@@ -25,7 +25,7 @@ export function parseBrackets(text: string): Bracket[] | null {
 }
 
 /** One age bracket an organizer typed in. max null = "and over". `all` = also an award for everyone in the bracket regardless of gender. */
-export type BracketCfg = { min: number; max: number | null; men: boolean; women: boolean; all?: boolean };
+export type BracketCfg = { min: number; max: number | null; men: boolean; women: boolean; mixed?: boolean; all?: boolean }; // mixed: teams with men and women (unset = on)
 
 export type CatAwardCfg = {
 	places?: number | null; // null/undefined = the event default
@@ -62,7 +62,7 @@ export const DEFAULT_CONFIG: AwardConfig = { reveal: true, showSingleGender: fal
 
 export type EventAwardDefaults = { places: number; brackets: string; exclusive: boolean };
 
-export type Group = { label: string; min: number; max: number; men: boolean; women: boolean; all?: boolean };
+export type Group = { label: string; min: number; max: number; men: boolean; women: boolean; mixed: boolean; all?: boolean };
 
 export type CategoryOptions = {
 	places: number;
@@ -87,7 +87,7 @@ function labelOf(min: number, max: number | null) {
 /** Everything the board needs for one category. Nothing configured = today's behaviour (all standard awards on). */
 export function resolveOptions(def: EventAwardDefaults, cfg: AwardConfig, catId: number): CategoryOptions {
 	const c = cfg.categories[String(catId)] ?? {};
-	const defaults: BracketCfg[] = (parseBrackets(def.brackets) ?? []).map((b) => ({ min: b.min, max: b.max >= 200 ? null : b.max, men: true, women: true }));
+	const defaults: BracketCfg[] = (parseBrackets(def.brackets) ?? []).map((b) => ({ min: b.min, max: b.max >= 200 ? null : b.max, men: true, women: true, mixed: true }));
 	const brackets = c.ageGroups === false ? [] : (c.brackets ?? defaults);
 	return {
 		places: c.places ?? def.places,
@@ -95,7 +95,7 @@ export function resolveOptions(def: EventAwardDefaults, cfg: AwardConfig, catId:
 		men: c.men ?? true,
 		women: c.women ?? true,
 		mixed: c.mixed ?? true,
-		groups: brackets.map((b) => ({ label: labelOf(b.min, b.max), min: b.min, max: b.max ?? 200, men: b.men, women: b.women, all: b.all })),
+		groups: brackets.map((b) => ({ label: labelOf(b.min, b.max), min: b.min, max: b.max ?? 200, men: b.men, women: b.women, mixed: b.mixed ?? true, all: b.all })),
 		youngest: c.youngest ?? false,
 		oldest: c.oldest ?? false,
 		exclusive: def.exclusive,
@@ -144,7 +144,7 @@ export function parseConfig(raw: unknown): { cfg: AwardConfig; errors: string[] 
 					errors.push(`Age bracket ${min}-${max} ends before it starts`);
 					continue;
 				}
-				list.push({ min, max, men: flag(b.men, true), women: flag(b.women, true), ...(typeof b.all === 'boolean' ? { all: b.all } : {}) });
+				list.push({ min, max, men: flag(b.men, true), women: flag(b.women, true), mixed: flag(b.mixed, true), ...(typeof b.all === 'boolean' ? { all: b.all } : {}) });
 			}
 			list.sort((a, b) => a.min - b.min);
 			out.brackets = list;
