@@ -14,6 +14,7 @@
 	import { groupTally, byCategory } from '$lib/tally';
 	import { onMount, tick } from 'svelte';
 	import { toast } from 'svelte-sonner';
+	import QRCode from 'qrcode';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { invalidateAll } from '$app/navigation';
 	import { ago, hms, phTime } from '$lib/time';
@@ -399,6 +400,12 @@
 	const baseUrl = $derived(data.publicUrl ?? (addr ? `http://${addr.ip}:${data.port}` : `http://<this laptop's IP>:${data.port}`));
 	const code = $derived(data.apiKey ? `RC1|${baseUrl}|${data.event.slug}|${data.apiKey}` : '');
 	const marshalUrl = $derived(data.apiKey ? `${baseUrl}/m/${data.event.slug}#k=${data.apiKey}` : '');
+	let marshalQr = $state('');
+	$effect(() => {
+		const url = marshalUrl;
+		if (!url) return void (marshalQr = '');
+		QRCode.toDataURL(url, { margin: 2, width: 320 }).then((u) => url === marshalUrl && (marshalQr = u));
+	});
 
 	async function copy(label: string, text: string) {
 		try {
@@ -1866,7 +1873,8 @@
 				</div>
 				<div class="space-y-3 border-2 border-border bg-card p-4">
 					<h3 class="font-bold tracking-wide uppercase">Marshal tagging link (open on a phone)</h3>
-					<p>Send this to a marshal at a checkpoint or the finish. They pick their station, then tap each runner as they arrive. Taps become reads like the readers' own.</p>
+					<p>Have the marshal scan this QR code with their phone camera, or send them the link. They pick their station, then tap each runner as they arrive. Taps become reads like the readers' own.</p>
+					{#if marshalQr}<img src={marshalQr} alt="QR code for the marshal tagging link" class="size-56 border-2 border-border bg-white p-1" />{/if}
 					<code class="block border-2 border-border bg-muted p-3 break-all select-all">{marshalUrl}</code>
 					<div class="flex flex-wrap items-center gap-2">
 						<Button class="h-11 font-bold uppercase" onclick={() => copy('Marshal link copied', marshalUrl)}>Copy link</Button>
