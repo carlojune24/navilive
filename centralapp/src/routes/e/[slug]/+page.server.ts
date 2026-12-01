@@ -24,12 +24,13 @@ export const load = async ({ params, url, cookies }) => {
 	const organizers = logos.filter((l) => l.kind === 'organizer');
 	const partners = logos.filter((l) => l.kind === 'partner');
 	const timing = logos.filter((l) => l.kind === 'timing');
+	const boardLogos = logos.filter((l) => l.kind === 'board'); // next to the event name, instead of the app logo
 	const [bg] = await q<{ v: number }>('select (extract(epoch from b.updated_at)*1000)::float8 as v from event_champions_bg b join events e on e.id=b.event_id where e.slug=$1', [params.slug]);
 	const set = await q<{ key: string; v: string }>("select key, case when key='logo' then md5(value) else value end as v from app_settings where key in ('logo','board_theme')");
 	const logoV = set.find((s) => s.key === 'logo')?.v ?? null;
 	const theme = set.find((s) => s.key === 'board_theme')?.v ?? 'default';
 	const view = v === 'awards' ? ('awards' as const) : v === 'progress' ? ('progress' as const) : v === 'map' && has ? ('map' as const) : v === 'start' && starts ? ('start' as const) : v === 'finish' ? ('finish' as const) : ('results' as const);
-	return { admin, hasRoute: has, routeCats, slug: params.slug, initial: r, starts, sponsors, organizers, partners, timing, championsBg: bg?.v ?? null, logoV, theme, kiosk: url.searchParams.has('kiosk'), cycle, view };
+	return { admin, hasRoute: has, routeCats, slug: params.slug, initial: r, starts, sponsors, organizers, partners, timing, boardLogos, championsBg: bg?.v ?? null, logoV, theme, kiosk: url.searchParams.has('kiosk'), cycle, view };
 };
 
 /** Start view actions: organizer only, and only while the admin has the Start menu on. */

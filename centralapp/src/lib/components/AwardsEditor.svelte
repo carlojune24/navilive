@@ -25,8 +25,8 @@
 		return [...m.values()];
 	};
 
-	type Row = { min: string; max: string; men: boolean; women: boolean; all: boolean };
-	const rowFrom = (b: BracketCfg): Row => ({ min: String(b.min), max: b.max === null ? '' : String(b.max), men: b.men, women: b.women, all: !!b.all });
+	type Row = { min: string; max: string; men: boolean; women: boolean; mixed: boolean; all: boolean };
+	const rowFrom = (b: BracketCfg): Row => ({ min: String(b.min), max: b.max === null ? '' : String(b.max), men: b.men, women: b.women, mixed: b.mixed ?? true, all: !!b.all });
 
 	// editable copies of what was saved (the page keeps them while the organizer edits)
 	let places = $state(untrack(() => String(awards.places)));
@@ -59,7 +59,7 @@
 		)
 	);
 
-	const eventDefaultRows = (): Row[] => (parseBrackets(defaultBrackets) ?? []).map((b) => ({ min: String(b.min), max: b.max >= 200 ? '' : String(b.max), men: true, women: true, all: false }));
+	const eventDefaultRows = (): Row[] => (parseBrackets(defaultBrackets) ?? []).map((b) => ({ min: String(b.min), max: b.max >= 200 ? '' : String(b.max), men: true, women: true, mixed: true, all: false }));
 	const addCustom = () => customs.push({ id: 'new-' + Math.random().toString(36).slice(2, 8), name: '', gender: '', ageMin: '', ageMax: '', field: '', value: '', places: '1', catIds: [] });
 	const toggleCat = (c: Custom, id: number) => (c.catIds = c.catIds.includes(id) ? c.catIds.filter((x) => x !== id) : [...c.catIds, id]);
 
@@ -79,7 +79,7 @@
 							women: e.women,
 							mixed: e.mixed,
 							ageGroups: e.ageGroups,
-							brackets: e.ageGroups && e.own ? e.brackets.map((b) => ({ min: b.min, max: b.max.trim() === '' ? null : b.max, men: b.men, women: b.women, all: b.all })) : null,
+							brackets: e.ageGroups && e.own ? e.brackets.map((b) => ({ min: b.min, max: b.max.trim() === '' ? null : b.max, men: b.men, women: b.women, mixed: b.mixed, all: b.all })) : null,
 							youngest: e.youngest,
 							oldest: e.oldest
 						}
@@ -161,7 +161,7 @@
 						{#if e.ageGroups}
 							{#if !e.own}
 								<p class="mt-2 text-muted-foreground">
-									Using the event's brackets: <b>{defaultBrackets || 'none'}</b>, for men and women.
+									Using the event's brackets: <b>{defaultBrackets || 'none'}</b>, for men, women and mixed teams.
 									<Button type="button" variant="outline" size="sm" class="ml-2 {small}" onclick={() => ((e.brackets = eventDefaultRows()), (e.own = true))}>Edit brackets for this category</Button>
 								</p>
 							{:else}
@@ -172,6 +172,7 @@
 											<label class="flex items-center gap-2 font-bold uppercase">To <Input type="number" min="0" max="120" bind:value={b.max} placeholder="and over" class="h-10 w-28 border-2" aria-label="To age (blank means and over)" /></label>
 											<label class="flex items-center gap-1"><input type="checkbox" bind:checked={b.men} class={check} />Men</label>
 											<label class="flex items-center gap-1"><input type="checkbox" bind:checked={b.women} class={check} />Women</label>
+											<label class="flex items-center gap-1" title="Teams (duo, relay) with both men and women"><input type="checkbox" bind:checked={b.mixed} class={check} />Mixed</label>
 											<label class="flex items-center gap-1"><input type="checkbox" bind:checked={b.all} class={check} />Everyone</label>
 											<Button type="button" variant="outline" size="sm" class={small} onclick={() => e.brackets.splice(i, 1)}>Remove</Button>
 										</div>
@@ -179,7 +180,7 @@
 										<p class="text-muted-foreground">No brackets yet. Add one.</p>
 									{/each}
 									<div class="flex flex-wrap gap-2 pt-1">
-										<Button type="button" variant="outline" size="sm" class={small} onclick={() => e.brackets.push({ min: '', max: '', men: true, women: true, all: false })}>Add bracket</Button>
+										<Button type="button" variant="outline" size="sm" class={small} onclick={() => e.brackets.push({ min: '', max: '', men: true, women: true, mixed: true, all: false })}>Add bracket</Button>
 										<Button type="button" variant="outline" size="sm" class={small} onclick={() => ((e.own = false), (e.brackets = []))}>Use the event's brackets instead</Button>
 									</div>
 									<p class="text-sm text-muted-foreground">Leave "To" empty for "and over" (for example 60 and over). "Everyone" gives one award for the bracket regardless of gender.</p>

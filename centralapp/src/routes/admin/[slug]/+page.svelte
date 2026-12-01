@@ -162,6 +162,22 @@
 	});
 	// in-page replacement for the browser's confirm(): `run` happens only when the organizer presses the button
 	let ask = $state<{ title: string; text: string; ok: string; run: () => void } | null>(null);
+	// Progress ⋯ menu: take a marshal WAIT off one station (its WAIT tap is voided, so that time counts again)
+	const removeWait = (r: { bib: string; name: string }, s: { id: number; name: string }) =>
+		(ask = {
+			title: `Remove the wait at ${s.name}?`,
+			text: `${r.bib} ${r.name}: the marshal WAIT at ${s.name} is no longer taken off the total time.`,
+			ok: 'Remove wait',
+			run: async () => {
+				const fd = new FormData();
+				fd.set('bib', r.bib);
+				fd.set('station', String(s.id));
+				const res = deserialize(await (await fetch('?tab=progress&/removeWait', { method: 'POST', body: fd, headers: { 'x-sveltekit-action': 'true' } })).text());
+				if (res.type !== 'success') return void toast.error((res.type === 'failure' && (res.data as { error?: string })?.error) || 'Could not remove the wait.');
+				toast.success(`Wait at ${s.name} removed for ${r.bib}.`);
+				await invalidateAll();
+			}
+		});
 	// a single runner's Release is one deliberate click on their row, so it does not ask
 	const setRelease = (scope: 'all' | 'category' | 'batch' | 'runner', id: number, level: string) =>
 		level === 'released' && scope !== 'runner'
@@ -1163,7 +1179,7 @@
 						<span><b>■ Black</b> = station tap or admin entry</span>
 						<span class="text-muted-foreground"><b>{byHand}</b> read{byHand === 1 ? '' : 's'} not from the reader</span>
 					</p>
-					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i] }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
+					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i] }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} onRemoveWait={removeWait} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
 				</section>
 				<!-- print only: the summary that closes the printed sheet -->
 				<section class="hidden space-y-3 border-2 border-black p-4 text-black print:block print:break-inside-avoid">

@@ -123,6 +123,7 @@ export function buildAwards(rows: Row[], o: CategoryOptions): Award[] {
 		};
 		if (gr.men) add(`M:${gr.label}`, `Men ${gr.label}`, rows.filter((r) => r.gender === 'M' && inAge(r)));
 		if (gr.women) add(`F:${gr.label}`, `Women ${gr.label}`, rows.filter((r) => r.gender === 'F' && inAge(r)));
+		if (gr.mixed) add(`X:${gr.label}`, `Mixed ${gr.label}`, rows.filter((r) => r.gender === 'X' && inAge(r)));
 		// everyone in the bracket: when asked for, or (legacy) when nobody in the category has a gender
 		if (gr.all === true || (gr.all === undefined && !anyGender)) add(`A:${gr.label}`, gr.label, rows.filter(inAge));
 	}
