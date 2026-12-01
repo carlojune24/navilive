@@ -16,13 +16,15 @@
 	import { toast } from 'svelte-sonner';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { invalidateAll } from '$app/navigation';
-	import { ago } from '$lib/time';
+	import { ago, hms, phTime } from '$lib/time';
 	import { fmt, genderLabel, teamAge, teamGender } from '$lib/results';
 	import { resolveOptions } from '$lib/awardcfg';
 	import { countRunners, epcToCard } from '$lib/runners';
 	import { headcount } from '$lib/headcount';
 	import { sourceLabel } from '$lib/readtrail';
 	import { finishAt, localDay } from '$lib/time';
+	import { readiness } from '$lib/readiness';
+	import { stillOut } from '$lib/progress';
 	import { shrinkImage } from '$lib/image';
 	import { deserialize } from '$app/forms';
 	import { monitor } from '$lib/monitor.svelte';
@@ -30,8 +32,8 @@
 
 	let { data, form } = $props();
 	// the left menu picks the section with ?tab=...
-	const sections = ['participants', 'categories', 'starts', 'stations', 'route', 'progress', 'results', 'awards', 'reads', 'tally', 'bibs', 'marshal', 'release', 'count', 'data', 'connect'];
-	const titles: Record<string, string> = { participants: 'Participants', categories: 'Categories', starts: 'Starts', stations: 'Stations', route: 'Route & map', progress: 'Progress', results: 'Results', awards: 'Awards', reads: 'Reads', tally: 'Tally sheets', bibs: 'Bib list', marshal: 'Marshal tap list', release: 'Batch release tally', count: 'Headcount', data: 'Station data', connect: 'Connect stations' };
+	const sections = ['participants', 'categories', 'starts', 'stations', 'route', 'progress', 'results', 'awards', 'reads', 'tally', 'bibs', 'marshal', 'release', 'count', 'data', 'connect', 'ready', 'sweep'];
+	const titles: Record<string, string> = { participants: 'Participants', categories: 'Categories', starts: 'Starts', stations: 'Stations', route: 'Route & map', progress: 'Progress', results: 'Results', awards: 'Awards', reads: 'Reads', tally: 'Tally sheets', bibs: 'Bib list', marshal: 'Marshal tap list', release: 'Batch release tally', count: 'Headcount', data: 'Station data', connect: 'Connect stations', ready: 'Race-day check', sweep: 'Still on course' };
 	// Progress page: the finish/checkpoint time override panel for one runner
 	// station 0 = the finish; else a checkpoint id from cps (Progress page only)
 	let ovr = $state<{ bib: string; name: string; at: string; day: string; start: number | null; station: number; finishAt: number | null; cps: { id: number; name: string; at: number | null }[] } | null>(null);
@@ -286,6 +288,15 @@
 		laptops.filter((l: any) => l.payload?.stations?.some((x: any) => x.name.toLowerCase() === stationName.toLowerCase())).map((l: any) => l.laptop_name).join(', ');
 	const linkColor = (l: Link) => (l === 'online' ? 'var(--start)' : l === 'late' ? 'var(--checkpoint)' : l === 'offline' ? 'var(--finish)' : 'transparent');
 	const linkWords: Record<Link, string> = { online: 'Online', late: 'Late', offline: 'Offline', never: 'No laptop yet' };
+	// Race-day check: recomputed as laptops come and go
+	const checks = $derived(
+		readiness({ published: data.event.published, stations: data.stations, laptops, categories: data.categories, participants: data.participants, readsTotal: (sd?.stations ?? []).reduce((n: number, s: any) => n + s.total, 0), firstReadMs: (sd?.stations ?? []).reduce((m: number | null, s: any) => (s.first_read_ms != null && (m === null || Number(s.first_read_ms) < m) ? Number(s.first_read_ms) : m), null) }, now)
+	);
+	const checkColor = { ok: 'var(--start)', warn: 'var(--checkpoint)', fail: 'var(--finish)' };
+	// Still on course: for the sweeper, optionally one category
+	let sweepCat = $state<number | 'all'>('all');
+	const sweep = $derived(stillOut(data.progressData.filter((c) => sweepCat === 'all' || c.id === sweepCat)));
+	const SILENT_MS = 30 * 60_000; // longer than this since the last read is highlighted
 	// search + category filter for the Participants list
 	let search = $state('');
 	let catFilter = $state(''); // '' = all, 'none' = no category, else a category id
@@ -387,7 +398,7 @@
 	const addr = $derived(data.addresses[addrIdx]);
 	const baseUrl = $derived(data.publicUrl ?? (addr ? `http://${addr.ip}:${data.port}` : `http://<this laptop's IP>:${data.port}`));
 	const code = $derived(data.apiKey ? `RC1|${baseUrl}|${data.event.slug}|${data.apiKey}` : '');
-	const marshalUrl = $derived(data.apiKey ? `${baseUrl}/m/${data.event.slug}?k=${data.apiKey}` : '');
+	const marshalUrl = $derived(data.apiKey ? `${baseUrl}/m/${data.event.slug}#k=${data.apiKey}` : '');
 
 	async function copy(label: string, text: string) {
 		try {
@@ -1137,7 +1148,14 @@
 						<span class="text-base font-normal tracking-wide">{progRows.filter((r) => r.state === 'finished').length} finished · {progRows.filter((r) => r.start !== null).length} started · {progRows.length} registered{flagged ? ` · ${flagged} to check` : ''}</span>
 						<button type="button" class="border-2 border-primary-foreground px-3 py-1 text-sm font-bold tracking-wide uppercase print:hidden" onclick={printProgress}>Print</button>
 					</h3>
-					<p class="border-b-2 border-border px-4 py-2 text-sm">Under each time: <b>RFID</b> = the reader, <b>Marshal tap</b> = a marshal's phone, <b>Station tap</b> = tapped on the station laptop, <b>Admin entry</b> = typed in the Reads tab, <b>Override</b> = finish time corrected by the admin. <b>{byHand}</b> read{byHand === 1 ? '' : 's'} here {byHand === 1 ? 'was' : 'were'} not from the reader.</p>
+					<p class="flex flex-wrap items-center gap-x-4 gap-y-1 border-b-2 border-border px-4 py-2 text-sm print:[print-color-adjust:exact]">
+						<span class="font-bold uppercase">Legend:</span>
+						<span><b class="text-red-600 dark:text-red-400">■ Red</b> = override (corrected by the admin)</span>
+						<span><b class="text-blue-600 dark:text-blue-400">■ Blue</b> = marshal tap</span>
+						<span><b class="text-green-700 dark:text-green-400">■ Green</b> = RFID reader</span>
+						<span><b>■ Black</b> = station tap or admin entry</span>
+						<span class="text-muted-foreground"><b>{byHand}</b> read{byHand === 1 ? '' : 's'} not from the reader</span>
+					</p>
 					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i] }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
 				</section>
 				<!-- print only: the summary that closes the printed sheet -->
@@ -1189,6 +1207,67 @@
 			{:else}
 				<p class="border-2 border-border bg-card p-4 text-muted-foreground">No participants yet.</p>
 			{/each}
+		</div>
+		{/if}
+
+		<!-- RACE-DAY CHECK: what is not ready before the gun -->
+		{#if tab === 'ready'}
+		{@const fails = checks.filter((c) => c.level === 'fail').length}
+		{@const warns = checks.filter((c) => c.level === 'warn').length}
+		<div class="space-y-3">
+			<p class="border-2 border-border bg-card p-4 text-lg font-bold" role="status">
+				{fails || warns ? `${fails} problem${fails === 1 ? '' : 's'}, ${warns} warning${warns === 1 ? '' : 's'}` : 'Ready: nothing to fix.'}
+				<span class="font-normal text-muted-foreground">Updates live as station laptops come online.</span>
+			</p>
+			<ul class="divide-y-2 divide-border/15 border-2 border-border bg-card">
+				{#each checks as c, i (i)}
+					<li class="flex flex-wrap items-center gap-3 p-3">
+						<span class="w-16 shrink-0 border-2 border-border px-2 text-center text-sm font-bold uppercase" style="background:{checkColor[c.level]}">{c.level === 'ok' ? 'Info' : c.level === 'warn' ? 'Check' : 'Fix'}</span>
+						<span class="flex-1">{c.text}</span>
+						<a class="font-bold underline" href="?tab={c.tab}">{titles[c.tab]}</a>
+					</li>
+				{/each}
+			</ul>
+		</div>
+		{/if}
+
+		<!-- STILL ON COURSE: for the sweeper and the safety team -->
+		{#if tab === 'sweep'}
+		<div class="space-y-4">
+			<div class="flex flex-wrap items-center gap-2 print:hidden">
+				{#if data.progressData.length > 1}
+					{#each [['all', 'All'] as const, ...data.progressData.map((c) => [c.id, c.name] as const)] as [id, label]}
+						<button type="button" aria-pressed={id === sweepCat} onclick={() => (sweepCat = id)} class="h-11 border-2 border-border px-4 font-display text-2xl font-black uppercase {id === sweepCat ? 'bg-primary text-primary-foreground' : 'bg-card'}">{label}</button>
+					{/each}
+				{/if}
+				<Button class="h-11 font-bold uppercase" onclick={() => window.print()}>Print</Button>
+			</div>
+			<h2 class="hidden font-display text-4xl font-black uppercase print:block">{data.event.name} · Still on course · {phTime(now)}</h2>
+			<section class="border-2 border-border bg-card">
+				<h3 class="bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase print:text-black">On course: {sweep.out.length}</h3>
+				<p class="px-4 py-2 text-muted-foreground">Seen at a checkpoint but not finished. Longest without a read first; over 30 minutes is marked.</p>
+				<Table.Root>
+					<Table.Header><Table.Row><Table.Head>Bib</Table.Head><Table.Head>Name</Table.Head><Table.Head>Category</Table.Head><Table.Head>Last seen at</Table.Head><Table.Head>Clock</Table.Head><Table.Head>Ago</Table.Head><Table.Head>Race time</Table.Head></Table.Row></Table.Header>
+					<Table.Body>
+						{#each sweep.out as r (r.category + r.bib)}
+							{@const silent = now - r.lastAt > SILENT_MS}
+							<Table.Row class={silent ? 'font-bold text-destructive' : ''}>
+								<Table.Cell>{r.bib}</Table.Cell><Table.Cell>{r.name}</Table.Cell><Table.Cell>{r.category}</Table.Cell><Table.Cell>{r.last}</Table.Cell>
+								<Table.Cell>{phTime(r.lastAt)}</Table.Cell><Table.Cell>{ago(r.lastAt, now)}{silent ? ' ⚠' : ''}</Table.Cell><Table.Cell>{r.raceMs === null ? '—' : hms(r.raceMs)}</Table.Cell>
+							</Table.Row>
+						{:else}
+							<Table.Row><Table.Cell colspan={7} class="text-muted-foreground">Nobody is out on course.</Table.Cell></Table.Row>
+						{/each}
+					</Table.Body>
+				</Table.Root>
+			</section>
+			{#if sweep.noRead.length}
+				<section class="border-2 border-border bg-card p-4">
+					<h3 class="font-display text-2xl font-black uppercase">No read since the start: {sweep.noRead.length}</h3>
+					<p class="text-muted-foreground">Their category has started but they have no read on course. Most likely they did not run; check with the start marshal.</p>
+					<p class="mt-2 break-words">{sweep.noRead.map((r) => `${r.bib} ${r.name}${sweepCat === 'all' ? ` (${r.category})` : ''}`).join(' · ')}</p>
+				</section>
+			{/if}
 		</div>
 		{/if}
 
@@ -1791,7 +1870,7 @@
 					<code class="block border-2 border-border bg-muted p-3 break-all select-all">{marshalUrl}</code>
 					<div class="flex flex-wrap items-center gap-2">
 						<Button class="h-11 font-bold uppercase" onclick={() => copy('Marshal link copied', marshalUrl)}>Copy link</Button>
-						<a href="/m/{data.event.slug}?k={data.apiKey}" target="_blank" rel="noreferrer"><Button variant="outline" class="h-11 border-2 font-bold uppercase">Open</Button></a>
+						<a href="/m/{data.event.slug}#k={data.apiKey}" target="_blank" rel="noreferrer"><Button variant="outline" class="h-11 border-2 font-bold uppercase">Open</Button></a>
 					</div>
 					<p class="text-muted-foreground">Anyone with this link can tag runners, so give it only to your marshals. Rotating the key below stops the old links and the station laptops alike.</p>
 				</div>

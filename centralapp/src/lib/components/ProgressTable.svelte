@@ -54,6 +54,13 @@
 	// Rank and Runner stay on screen while the stations scroll sideways
 	const pinRank = $derived(`sticky left-0 z-10 w-20 min-w-20 ${big ? 'md:w-28 md:min-w-28' : ''}`);
 	const pinRunner = $derived(`sticky left-20 z-10 min-w-48 shadow-[2px_0_0_var(--border)] ${big ? 'md:left-28 md:min-w-72' : ''}`);
+	// admin: the time's colour says how it got in (legend on the Progress page)
+	const srcColor = (s: string | null) => (s === 'override' ? 'text-red-600 dark:text-red-400' : s === 'marshal' ? 'text-blue-600 dark:text-blue-400' : s === 'rfid' ? 'text-green-700 dark:text-green-400' : '');
+	// admin: Total time, Live board and the ⋯ menu stay pinned on the right, so only the stations scroll (rem offsets match the w-* widths)
+	const menu = $derived(!!(onPenalty || onWait || onOverride));
+	const pinR = (right: number) => (flags ? `position:sticky;right:${right}rem` : '');
+	const rLive = $derived(menu ? 3 : 0);
+	const rTotal = $derived(rLive + (release ? 12 : 0)); // Live board (w-48) sits between Total time and the menu
 </script>
 
 <div class="overflow-x-auto print:overflow-visible">
@@ -70,10 +77,9 @@
 						<span class="block font-normal normal-case opacity-80">{arrived(i)} of {rows.length}</span>
 					</th>
 				{/each}
-				<th class="px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}">Total time</th>
-				{#if flags}<th class="px-3 py-2 font-bold tracking-wide uppercase {head}">Check</th>{/if}
-				{#if release}<th class="print:hidden px-3 py-2 font-bold tracking-wide uppercase {head}">Live board</th>{/if}
-				{#if onPenalty || onWait || onOverride}<th class="print:hidden px-3 py-2 {head}"><span class="sr-only">Actions</span></th>{/if}
+				<th class="z-10 w-40 min-w-40 bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {flags ? 'shadow-[-2px_0_0_var(--border)]' : ''} {head}" style={pinR(rTotal)}>Total time</th>
+				{#if release}<th class="print:hidden z-10 w-48 min-w-48 bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}" style={pinR(rLive)}>Live board</th>{/if}
+				{#if menu}<th class="print:hidden z-10 w-12 min-w-12 bg-primary px-1 py-2 {head}" style={pinR(0)}><span class="sr-only">Actions</span></th>{/if}
 			</tr>
 		</thead>
 		<tbody>
@@ -87,12 +93,29 @@
 					{#if showDivision}<td class="px-3 py-1 font-bold whitespace-nowrap uppercase {text}">{r.division ? categoryLabel(category, r.division) : '—'}</td>{/if}
 					<td class="px-3 py-1 whitespace-nowrap {text}">
 						{#if held(r)}<b>Verifying</b>{:else if r.state === 'finished'}<b>Finished</b>{:else if r.state === 'on-course'}{r.last ? `At ${r.last}` : 'Started'}{:else}{status[r.state]}{/if}
+						{#if flags && r.missed.length}<span class="block w-fit border-2 border-destructive px-1 text-xs font-bold text-destructive uppercase">Missed {r.missed.length}: {r.missed.join(', ')}</span>{/if}
 					</td>
 					{#each course as s, i (s.id)}
 						{@const v = cell(r, i)}
 						<td class="px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black" title={tip(r, i)}>
-								<span class={compact && flags && r.src[i] && r.src[i] !== 'rfid' ? 'underline decoration-dotted' : ''}>{v ?? '—'}</span>
-								{#if !compact}
+								{#if flags}
+								<span class={srcColor(r.src[i])}>{v ?? '—'}</span>
+								<!-- admin: checkpoints and the finish always list await (marshal wait), check in (time of day read) and check out (marshal OUT tap); start/finish keep IN/OUT/Wait -->
+{#if !isStart(i)}
+<span class="grid grid-cols-[auto_auto] justify-start gap-x-2 font-sans text-xs font-normal">
+	<span>{compact ? 'Wait' : 'Await'}</span><b>{r.waits?.[i] != null ? fmt(r.waits[i]!) : '—'}</b>
+	<span>{compact ? 'In' : 'Check in'}</span><span>{r.at[i] !== null ? clock(r.at[i]!) : '—'}</span>
+	<span>{compact ? 'Out' : 'Check out'}</span><span>{r.at[i] !== null && r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</span>
+</span>
+{:else}
+								{#if r.at[i] !== null}<span class="block font-sans text-xs font-normal">IN {clock(r.at[i]!)}</span>{/if}
+								{#if r.at[i] !== null && r.dwell?.[i] != null}<span class="block font-sans text-xs font-normal">OUT {clock(r.at[i]! + r.dwell[i]!)}</span>{/if}
+								{#if r.waits?.[i] != null}<span class="block font-sans text-xs font-bold">Wait {fmt(r.waits[i]!)}</span>{/if}
+{/if}
+								{:else}
+								<span>{v ?? '—'}</span>
+								{/if}
+								{#if !compact && !flags}
 								<!-- the read time as the station recorded it; the first line is the race time since the start -->
 								{#if flags && (r.src[i] || r.by[i])}<span class="block font-sans text-xs normal-case" title="How this read got in, and who tagged it">{#if r.src[i]}<b class={r.src[i] === 'rfid' ? 'font-bold text-muted-foreground' : 'border-2 border-border bg-accent px-1 font-bold'}>{sourceLabel(r.src[i])}</b>{/if}{#if r.by[i] && !['MANUAL', 'MANUAL-CENTRAL', 'Override'].includes(r.by[i]!)}<span class="ml-1 text-muted-foreground">{r.by[i]}</span>{/if}</span>{/if}
 								{#if v !== null && r.at[i] !== null && course[i].kind !== 'finish' && (!isStart(i) ? r.start !== null : r.at[i] !== r.start)}<span class="block font-sans {big ? 'text-base' : 'text-xs'} font-normal text-muted-foreground">{isStart(i) ? 'read ' : ''}{clock(r.at[i]!)}</span>{/if}
@@ -101,15 +124,21 @@
 								{/if}
 							</td>
 					{/each}
-					<td class="px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black">{r.time !== null ? fmt(r.time) : '—'}{#if r.penalty && r.time !== null}<span class="block font-sans text-xs font-bold text-destructive normal-case" title="Included in the total time">+{mins(r.penalty)} penalty</span>{/if}{#if r.wait && r.time !== null}<span class="block font-sans text-xs font-bold text-start normal-case" title="Already taken off the total time">−{mins(r.wait)} wait</span>{/if}</td>
 					{#if flags}
-						<td class="px-3 py-1">
-							{#if r.missed.length}<span class="inline-block border-2 border-destructive px-1 font-bold text-destructive uppercase">Missed {r.missed.length}: {r.missed.join(', ')}</span>{/if}
-						</td>
+						<td class="z-10 bg-card px-3 py-1 font-display text-xl font-black whitespace-nowrap shadow-[-2px_0_0_var(--border)]" style={pinR(rTotal)}>{r.time !== null ? fmt(r.time) : '—'}
+								<!-- total = elapse − await + penalty -->
+								<span class="grid grid-cols-[auto_auto] justify-start gap-x-2 font-sans text-xs font-normal">
+									<span>Elapse time</span><span>{r.time !== null ? fmt(r.time - (r.penalty ?? 0) + (r.wait ?? 0)) : '—'}</span>
+									<span title="Taken off the total time">Await</span><b>{r.wait ? `−${fmt(r.wait)}` : '—'}</b>
+									<span title="Included in the total time">Penalty</span><b class={r.penalty ? 'text-destructive' : ''}>{r.penalty ? `+${fmt(r.penalty)}` : '—'}</b>
+								</span>
+							</td>
+					{:else}
+						<td class="px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black">{r.time !== null ? fmt(r.time) : '—'}{#if r.penalty && r.time !== null}<span class="block font-sans text-xs font-bold text-destructive normal-case" title="Included in the total time">+{mins(r.penalty)} penalty</span>{/if}{#if r.wait && r.time !== null}<span class="block font-sans text-xs font-bold text-start normal-case" title="Already taken off the total time">−{mins(r.wait)} wait</span>{/if}</td>
 					{/if}
-					{#if release}<td class="print:hidden px-3 py-1 whitespace-nowrap {text}">{@render release(r)}</td>{/if}
-					{#if onPenalty || onWait || onOverride}
-						<td class="print:hidden px-1 py-1">
+					{#if release}<td class="print:hidden z-10 bg-card px-3 py-1 whitespace-nowrap {text}" style={pinR(rLive)}>{@render release(r)}</td>{/if}
+					{#if menu}
+						<td class="print:hidden z-10 bg-card px-1 py-1" style={pinR(0)}>
 							<DropdownMenu.Root>
 								<DropdownMenu.Trigger class="grid size-10 place-items-center border-2 border-transparent hover:border-border" aria-label="Actions for {r.bib} {r.name}"><Ellipsis class="size-5" /></DropdownMenu.Trigger>
 								<DropdownMenu.Portal>
@@ -129,7 +158,7 @@
 		</tbody>
 	</table>
 </div>
-<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{compact ? `Point at a time to see when the station read the tag (the station's own clock)${flags ? ', how it got in and any marshal notes. Dotted underline = not from the reader' : ''}.` : "Small times under each result are the time of day the station read the tag (the station's own clock, not the server's)."}</p>
+<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : compact ? `Point at a time to see when the station read the tag (the station's own clock)${flags ? ', how it got in and any marshal notes. Dotted underline = not from the reader' : ''}.` : "Small times under each result are the time of day the station read the tag (the station's own clock, not the server's)."}</p>
 {#if pages > 1}
 	<div class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-border/15 px-4 py-2 font-bold uppercase">
 		<span>{at * pageSize + 1}–{Math.min(rows.length, (at + 1) * pageSize)} of {rows.length}</span>

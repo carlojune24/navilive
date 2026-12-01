@@ -20,8 +20,8 @@ import { PUBLIC_URL } from '$app/env/private';
 import { newBatch, startBatch } from '$lib/server/batches';
 
 async function ev(slug: string) {
-	const [e] = await q<{ id: number; name: string; slug: string; api_key: string | null; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; live_start: boolean; roll_size: number }>(
-		'select id, name, slug, api_key, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size from events where slug=$1',
+	const [e] = await q<{ id: number; name: string; slug: string; published: boolean; api_key: string | null; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; live_start: boolean; roll_size: number }>(
+		'select id, name, slug, published, api_key, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size from events where slug=$1',
 		[slug]
 	);
 	if (!e) error(404, 'Event not found');
@@ -101,7 +101,7 @@ export const load = async ({ params, url }) => {
 		[e.id]
 	);
 	const [{ require_station_keys: requireKeys }] = await q<{ require_station_keys: boolean }>('select require_station_keys from events where id=$1', [e.id]);
-	return { readGuns, overrides, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug }, liveStart: { on: e.live_start, size: e.roll_size }, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
+	return { readGuns, overrides, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
 };
 
 // blank -> null, a whole number -> it, anything else -> undefined (refused)

@@ -717,7 +717,8 @@
 		iosBrowser = !installed && (/iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1));
 		canFull = !installed && !!document.fullscreenEnabled;
 		showTip = iosBrowser && !localStorage.getItem(K_TIP);
-		const fromUrl = page.url.searchParams.get('k');
+		// the key travels in the #fragment, which the browser never sends, so it stays out of server logs; ?k= is for links already shared
+		const fromUrl = new URLSearchParams(page.url.hash.slice(1)).get('k') ?? page.url.searchParams.get('k');
 		if (fromUrl) {
 			localStorage.setItem(K_KEY, fromUrl);
 			// keep the key out of the address bar, except in an iPhone browser: there Add to Home Screen may copy the address

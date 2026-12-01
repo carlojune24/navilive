@@ -11,7 +11,7 @@
 	const catId = $derived(data.display?.catId ?? -1);
 	const back = $derived(data.backdrops.find((b) => b.category_id === catId));
 	const runner = $derived(data.display ? data.results.categories.find((c) => c.id === catId)?.rows.find((r) => r.bib === data.display!.bib && r.time !== null) : undefined);
-	const texts = $derived({ time: runner ? fmt(runner.time!) : '', name: runner ? data.display!.name || runner.name || 'Bib ' + runner.bib : '' });
+	const texts = $derived({ time: runner ? fmt(runner.time!) : '', name: runner && !data.display!.hideName ? data.display!.name || runner.name || 'Bib ' + runner.bib : '' });
 	let draft = $state(layoutOf(undefined));
 	$effect(() => {
 		draft = layoutOf(back);

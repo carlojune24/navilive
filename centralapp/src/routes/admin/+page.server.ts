@@ -78,7 +78,7 @@ export const actions = {
 		);
 		redirect(303, `/admin/${s.slug}`);
 	},
-	// Copies the setup of an event (settings, route, stations, categories, courses, batches and who is in them, release levels, participants, penalties, teams, finish wall backdrops, sponsors) under a new name.
+	// Copies the setup of an event (settings, route, stations, categories, courses, batches and who is in them, release levels, participants, penalties, teams, finish wall backdrops, sponsors, organizers and partners, Champions background) under a new name.
 	// Reads, start clocks (nothing is started in the copy), photos and the API key are never copied.
 	duplicate: async ({ request }) => {
 		const f = await request.formData();
@@ -138,7 +138,8 @@ export const actions = {
 				 where m.event_id=$1`,
 				[src, to]
 			);
-			await c.query('insert into event_sponsors(event_id, name, url, mime, data, ord) select $2, name, url, mime, data, ord from event_sponsors where event_id=$1', [src, to]);
+			await c.query('insert into event_sponsors(event_id, name, url, mime, data, kind, ord) select $2, name, url, mime, data, kind, ord from event_sponsors where event_id=$1', [src, to]);
+			await c.query('insert into event_champions_bg(event_id, mime, data) select $2, mime, data from event_champions_bg where event_id=$1', [src, to]);
 			// finish wall: each category's backdrop with where its time and name sit
 			await c.query(
 				`insert into category_backdrops(category_id, mime, data, x, y, size, color, name_x, name_y, name_size, name_color)

@@ -21,7 +21,7 @@ Open the event in admin → **Connect** tab. Under the station pairing code ther
 **Marshal tagging link**:
 
 ```
-http://<server>:<port>/m/<event-slug>?k=<event api key>
+http://<server>:<port>/m/<event-slug>#k=<event api key>
 ```
 
 **Copy link** puts it on the clipboard to send by Messenger, SMS or WhatsApp. **Open**
@@ -294,7 +294,7 @@ With the dev server up and an event seeded:
 
 | Symptom | Cause |
 |---|---|
-| Key screen although the link had `?k=` | The page reads the key after hydration. Give it a second. If it persists, the key is wrong — ask for a fresh link. |
+| Key screen although the link had `#k=` | The page reads the key after hydration. Give it a second. If it persists, the key is wrong — ask for a fresh link. |
 | "That link is no longer valid" | The event key was rotated. The stored key is cleared; a new link is needed. |
 | No alarm, but the banner appears | Sound is off, or the phone has not been touched yet so audio is still blocked. |
 | Every runner of one category shows "Missed here" | That category's course is wrong in **Route & Map**, or the marshal is at a station not on it. |

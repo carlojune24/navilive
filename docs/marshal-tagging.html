@@ -112,7 +112,7 @@ a{color:inherit}
 
 <h2 id="organizer">1 &middot; For the organizer</h2>
 <p>Open the event in admin &rarr; <strong>Connect</strong> tab. Under the station pairing code there is a <strong>Marshal tagging link</strong>:</p>
-<pre><code>http://&lt;server&gt;:&lt;port&gt;/m/&lt;event-slug&gt;?k=&lt;event api key&gt;</code></pre>
+<pre><code>http://&lt;server&gt;:&lt;port&gt;/m/&lt;event-slug&gt;#k=&lt;event api key&gt;</code></pre>
 <p><strong>Copy link</strong> puts it on the clipboard to send by Messenger, SMS or WhatsApp. <strong>Open</strong> launches it in a new tab to try yourself.</p>
 <blockquote class="warn"><p><strong>Anyone holding this link can write reads into your event.</strong> Give it only to your marshals. There is no per-marshal revocation: the link carries the event's own API key, the same one the station laptops hold, so rotating the key cuts off the laptops too.</p></blockquote>
 <p>The marshal's phone must reach the server — same venue Wi-Fi/LAN as the station laptops, or a public URL if you run one.</p>
@@ -263,7 +263,7 @@ npx svelte-check --threshold error</code></pre>
 <h2 id="trouble">6 &middot; Troubleshooting</h2>
 <table>
 <tr><th style="width:38%">Symptom</th><th>Cause</th></tr>
-<tr><td>Key screen although the link had <code>?k=</code></td><td>The page reads the key after hydration. Give it a second. If it persists, the key is wrong — ask for a fresh link.</td></tr>
+<tr><td>Key screen although the link had <code>#k=</code></td><td>The page reads the key after hydration. Give it a second. If it persists, the key is wrong — ask for a fresh link.</td></tr>
 <tr><td>&ldquo;That link is no longer valid&rdquo;</td><td>The event key was rotated. The stored key is cleared; a new link is needed.</td></tr>
 <tr><td>No alarm, but the banner appears</td><td>Sound is off, or the phone has not been touched yet so audio is still blocked.</td></tr>
 <tr><td>Every runner of one category shows &ldquo;Missed here&rdquo;</td><td>That category's course is wrong in <strong>Route &amp; Map</strong>, or the marshal is at a station not on it.</td></tr>

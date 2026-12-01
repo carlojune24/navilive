@@ -261,11 +261,11 @@ export function computeResults(
 							by.set(id, 'Override');
 							src.set(id, 'override');
 						}
-				// time spent at a checkpoint: its first OUT after the IN (after a WAIT, the IN that ended it, not the arrival)
+				// time spent at a checkpoint or the finish: its first OUT after the IN (after a WAIT, the IN that ended it, not the arrival)
 				const dwell = new Map<number, number>();
 				for (const r of outP.get(p.id) ?? []) {
 					const at = inAt.get(r.station_id) ?? first.get(r.station_id);
-					if (at !== undefined && r.read_at_ms >= at && kind.get(r.station_id)?.kind === 'checkpoint') dwell.set(r.station_id, Math.min(dwell.get(r.station_id) ?? Infinity, r.read_at_ms - at));
+					if (at !== undefined && r.read_at_ms >= at && kind.get(r.station_id)?.kind !== 'start') dwell.set(r.station_id, Math.min(dwell.get(r.station_id) ?? Infinity, r.read_at_ms - at));
 				}
 				track.set(p.bib, { start, first, by, src, dwell, waits });
 				const seen = new Map<number, number>();

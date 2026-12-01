@@ -3,6 +3,23 @@
 Notable changes to Race Central (`centralapp`) and the station app (`perstationapp`).
 Anything older than the first entry here is in `git log`.
 
+## 2026-10-28
+
+### Admin · Race-day check and Still on course
+
+- **Race-day check** (new admin page): one list of what is not ready before the gun.
+  It flags a missing start or finish station, an unpublished event, no participants,
+  station laptops that are offline, have a wrong clock, have unsent reads or a sync
+  error, reads over 12 hours old (likely test reads), participants with no category
+  or no tag, and empty categories. It also says what each category's public board
+  shows. Each line links to the page that fixes it, and the list updates live as
+  laptops come online.
+- **Still on course** (new admin page, printable): every runner seen on course who
+  has not finished, with their last station, the clock time, how long ago, and race
+  time. The longest-silent runners come first, and anyone silent for over 30 minutes
+  is marked. A second list shows runners with no read since their start (likely did
+  not run). For the sweeper and the safety team.
+
 ## 2026-10-22
 
 ### Results · timing is decided by the category alone
