@@ -20,6 +20,27 @@ export type BatchState =
 	| 'live' // started, and someone in it still has to come through here
 	| 'done'; // everyone in it has been read here
 
+/** The stations a runner is handed to, in order: their course without Start (no marshal stands there; the gun is its hand-off). */
+export function route(course: number[], isStart: (stationId: number) => boolean) {
+	return course.filter((id) => !isStart(id));
+}
+
+/**
+ * Whether it is this station's turn for a runner: the first station once the gun has fired, every later one once the
+ * station before it (on this runner's own route) has tapped them OUT. `outs` is bib -> (station id -> OUT time).
+ */
+export function upNext(bib: string, stationId: number, r: number[], outs: Map<string, Map<number, number>>, gunFired: boolean) {
+	const i = r.indexOf(stationId);
+	if (i === -1) return false;
+	return i === 0 ? gunFired : !!outs.get(bib)?.has(r[i - 1]);
+}
+
+/** OUTs a board has that the one before did not: (bib, station) rows whose out_at went from none to a time. */
+export function outsGained(prev: { bib: string; station_id: number; out_at?: number | null }[], next: { bib: string; station_id: number; out_at?: number | null }[]) {
+	const had = new Set(prev.filter((t) => t.out_at != null).map((t) => `${t.bib}|${t.station_id}`));
+	return next.filter((t) => t.out_at != null && !had.has(`${t.bib}|${t.station_id}`)).map((t) => ({ bib: t.bib, station_id: t.station_id }));
+}
+
 /** bib -> (station id -> earliest read), from the flat rows /board returns. */
 export function seenBy(tagged: Tag[]) {
 	const m = new Map<string, Map<number, number>>();

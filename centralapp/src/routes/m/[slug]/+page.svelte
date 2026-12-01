@@ -6,7 +6,7 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { applyLocal, gunsOf, marshalBeat, newlyStarted, parseWaitCfg, runnerState, seenBy, undoLocked, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
+	import { applyLocal, gunsOf, marshalBeat, newlyStarted, outsGained, parseWaitCfg, route, runnerState, seenBy, undoLocked, upNext, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
 	import { applyPatch, boardIsStale, changeNotes, patchVerdict, type Patch } from '$lib/boardDelta';
 	import { defaultCourse } from '$lib/progress';
 	import { hms, phTime } from '$lib/time';
@@ -52,7 +52,7 @@
 	// the bottom bar: who is on the way, who is at the station now, who is done here, everyone
 	type View = 'incoming' | 'here' | 'done' | 'all';
 	const TABS: { id: View; label: string; icon: string; hint: string; empty: string }[] = [
-		{ id: 'incoming', label: 'Incoming', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. When a batch starts, its runners appear here.' },
+		{ id: 'incoming', label: 'Incoming', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. Runners appear when the gun fires (first station) or the station before taps them OUT.' },
 		{ id: 'here', label: 'Here', icon: '●', hint: 'Tap a runner when they LEAVE → OUT', empty: 'Nobody is IN here.' },
 		{ id: 'done', label: 'Done', icon: '✓', hint: 'Checked out. Tap Undo if it was a mistake.', empty: 'Nobody is done here yet.' },
 		{ id: 'all', label: 'All', icon: '≡', hint: 'Every runner. Tap to tag IN, tap again for OUT.', empty: 'No runners.' }
@@ -98,6 +98,9 @@
 		}
 		return m;
 	});
+	// the stations a runner is handed to, in order: their course without Start, where nobody marshals (the gun is that hand-off)
+	const startIds = $derived(new Set((board?.stations ?? []).filter((s) => s.kind === 'start').map((s) => s.id)));
+	const routeOfCat = (catId: number | null) => route((catId !== null ? courseOf.get(catId) : null) ?? course, (id) => startIds.has(id));
 	const cats = $derived(board?.categories ?? []);
 	const batchById = $derived(new Map((board?.batches ?? []).map((b) => [b.id, b])));
 	const catById = $derived(new Map(cats.map((c) => [c.id, c])));
@@ -159,7 +162,9 @@
 	/** Which bottom-bar list a runner belongs to now. A missed runner is done, but can still be tapped IN from Done. */
 	const inView = (p: Person, v: View) => {
 		const ph = phase(p);
-		if (v === 'incoming') return (ph === 'waiting' || ph === 'incoming' || ph === 'queued') && started(p);
+		// a runner is listed here once it is this station's turn: the gun for the first station, the OUT at the station before for the rest.
+		// Everyone else stays under All and search, so an unexpected arrival can still be tagged
+		if (v === 'incoming') return ph === 'queued' || ((ph === 'waiting' || ph === 'incoming') && stationId !== null && started(p) && upNext(p.bib, stationId, routeOfCat(p.category_id), outs, true));
 		if (v === 'here') return ph === 'in';
 		if (v === 'done') return ph === 'out' || ph === 'left' || ph === 'missed';
 		return true;
@@ -549,15 +554,37 @@
 
 	// one toast however many guns went at once: "DUO Batch 4, 5 is GO"
 	function announce(batches: Batch[]) {
-		const fired = newlyStarted(prevGuns, batches);
+		const all = newlyStarted(prevGuns, batches);
 		prevGuns = gunsOf(batches);
+		announced = [...new Set([...announced, ...all.map((x) => x.id)])];
+		// only the first station after Start hears the gun; every later one is told when the station before sends the runners on
+		const fired = all.filter((x) => stationId !== null && routeOfCat(x.category_id)[0] === stationId);
 		if (!fired.length) return;
-		announced = [...new Set([...announced, ...fired.map((x) => x.id)])];
 		const byCat = new Map<string, string[]>();
 		for (const x of fired) byCat.set(catName(x), [...(byCat.get(catName(x)) ?? []), x.name]);
 		const what = [...byCat].map(([c, ns]) => `${c} Batch ${ns.join(', ')}`).join(' · ');
 		toast(`● ${what} ${fired.length > 1 ? 'are' : 'is'} GO — gun ${clock(Math.max(...fired.map((x) => x.gun_ms ?? 0)))}`, { duration: TOAST_MS, ...loud('var(--start)', 'var(--background)', true) });
 		if (sound) alarm(); // one alarm however many went at once
+	}
+
+	// a runner the station before has just sent on (its OUT is new on the board) and whose next station is this one: one toast per change
+	function handoff(prevTagged: Tagged[], nextTagged: Tagged[]) {
+		if (stationId === null || !board) return;
+		const groups = new Map<string, { label: string; bibs: string[] }>();
+		for (const o of outsGained(prevTagged, nextTagged)) {
+			const p = board.participants.find((x) => x.bib === o.bib);
+			if (!p) continue;
+			const r = routeOfCat(p.category_id);
+			if (r[r.indexOf(o.station_id) + 1] !== stationId || r.indexOf(o.station_id) === -1) continue;
+			const b = p.batch_id !== null ? batchById.get(p.batch_id) : undefined;
+			const from = board.stations.find((x) => x.id === o.station_id);
+			const key = `${b?.id ?? 0}|${o.station_id}`;
+			const g = groups.get(key) ?? groups.set(key, { label: `${b ? `${catName(b)} Batch ${b.name}` : 'Runners'} on the way from ${from ? shown(from) : 'the station before'}`, bibs: [] }).get(key)!;
+			g.bibs.push(p.bib);
+		}
+		if (!groups.size) return;
+		toast([...groups.values()].map((g) => `${g.label}: ${g.bibs.join(', ')}`).join(' · '), { duration: TOAST_MS, ...loud('var(--checkpoint)', 'var(--background)', true) });
+		if (sound) alarm();
 	}
 
 	// a patch from the stream: what changed since the last one, laid over the board. A gap or another server run asks for the full board.
@@ -569,6 +596,7 @@
 		const prev = board;
 		board = applyPatch(prev, p);
 		announce(board.batches);
+		handoff(prev.tagged, board.tagged);
 		const notes = changeNotes(prev, board, p, who);
 		if (notes.length) toast(notes.length <= 3 ? notes.join(' · ') : `${notes.length} teams changed batch`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
 		if (Date.now() - boardSavedAt > 30_000) saveBoard();
@@ -590,11 +618,13 @@
 			if (seq !== pollSeq) return;
 			if (boardIsStale(board?.cursor, b.cursor)) return; // a patch from the stream already went past this board
 			offset = b.serverMs - Date.now(); // a phone with a wrong clock would otherwise stamp wrong times
+			const before = board;
 			board = b;
 			now = Date.now() + offset;
 			fullAt = Date.now();
 			if (Date.now() - boardSavedAt > 30_000) saveBoard();
 			announce(b.batches);
+			if (before) handoff(before.tagged, b.tagged);
 			online = true;
 			err = '';
 		} catch {
