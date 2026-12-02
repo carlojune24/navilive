@@ -22,7 +22,7 @@
 
 	let res = $state<Payload>(data.initial);
 	let mode = $state<Mode>(data.initial.mode);
-	// ?cat=<id>&batch=<id|none> keep the picked category and batch across a reload
+	// ?cat=<id>&batch=<id|none> keep the picked category and wave across a reload
 	const urlCat = Number(page.url.searchParams.get('cat'));
 	let active = $state(data.initial.categories.some((c) => c.id === urlCat) ? urlCat : (data.initial.categories[0]?.id ?? -1));
 	let auto = $state(data.kiosk);
@@ -47,7 +47,7 @@
 		ago === null ? 'No reads yet' : ago < 60000 ? `Last read ${Math.floor(ago / 1000)}s ago` : `Last read ${Math.floor(ago / 60000)} min ago`
 	);
 
-	// Progress view: the shown category's runners, narrowed to one batch when picked
+	// Progress view: the shown category's runners, narrowed to one wave when picked
 	const urlBatch = page.url.searchParams.get('batch');
 	let batchSel = $state<'all' | 'none' | number>(urlBatch === 'none' ? 'none' : urlBatch && Number.isInteger(Number(urlBatch)) ? Number(urlBatch) : 'all');
 	// Progress table zoom (?zoom=0.8): 50% to 200% in 10% steps, so a big screen can fit more rows or make them bigger
@@ -118,18 +118,18 @@
 		if (batchSel === 'all' || !catBatches.length) return rows;
 		return rows.filter((r) => (res.batchOf[r.bib] ?? null) === (batchSel === 'none' ? null : batchSel));
 	});
-	// the picked batch as its number (1 = the first batch), '' for All / No batch
+	// the picked wave as its number (1 = the first batch), '' for All / No wave
 	const batchNo = $derived(typeof batchSel === 'number' ? catBatches.findIndex((b) => b.id === batchSel) + 1 || '' : '');
 	function pickBatchNo(e: Event) {
 		const el = e.currentTarget as HTMLInputElement;
 		const n = Math.round(Number(el.value));
 		if (!Number.isFinite(n) || el.value === '') return void (el.value = String(batchNo));
-		const i = Math.min(catBatches.length, Math.max(1, n)) - 1; // kept to 1 … last batch
+		const i = Math.min(catBatches.length, Math.max(1, n)) - 1; // kept to 1 … last wave
 		batchSel = catBatches[i].id;
 		batchCycle = false;
 		el.value = String(i + 1);
 	}
-	// Cycle batches: every 10 s the next batch still on course; a batch whose runners have all finished is left out
+	// Cycle waves: every 10 s the next wave still on course; a wave whose runners have all finished is left out
 	let batchCycle = $state(false);
 	const liveBatches = $derived(
 		catBatches.filter((b) => {
@@ -151,7 +151,7 @@
 		const t = setInterval(() => untrack(nextLive), 10000);
 		return () => clearInterval(t);
 	});
-	// with All batches picked, a Batch column says which batch each runner is in
+	// with All waves picked, a Wave column says which batch each runner is in
 	const latestRows = $derived(
 		(cat?.recent ?? [])
 			.filter((r) => batchSel === 'all' || !catBatches.length || (res.batchOf[r.bib] ?? null) === (batchSel === 'none' ? null : batchSel))
@@ -206,7 +206,7 @@
 		});
 	});
 
-	// ---- Start view: roll random runners of a category into the next batch, then start it (organizer only) ----
+	// ---- Start view: roll random runners of a category into the next wave, then start it (organizer only) ----
 	type Starts = { size: number; serverMs: number; categories: StartCat[] };
 	let starts = $state<Starts | null>(data.starts);
 	let startsAt = $state(Date.now());
@@ -287,7 +287,7 @@
 		roll = null;
 	}
 
-	// a batch card opens its runner list with the Start button
+	// a wave card opens its runner list with the Start button
 	let batchOpen = $state<number | null>(null);
 	const openBatch = $derived(sc?.batches.find((b) => b.id === batchOpen) ?? null);
 	let startErr = $state('');
@@ -555,10 +555,10 @@
 			<!-- the full route map, for showing the course and the checkpoints live -->
 			<div class="relative h-[calc(100vh-2rem)] min-h-[600px]"><RouteMap slug={data.slug} category={cat?.id ?? null} /></div>
 		{:else if view === 'start' && sc}
-			<!-- START: roll runners into the next batch, then start each batch from its card -->
+			<!-- START: roll runners into the next wave, then start each wave from its card -->
 			<div class="flex flex-wrap items-center justify-between gap-3 rounded-t-[1.4rem] bg-primary px-6 py-3 text-primary-foreground">
 				<h2 class="font-display text-4xl font-black uppercase md:text-6xl">{sc.name} start</h2>
-				<p class="text-lg font-bold tracking-wide uppercase">{sc.freeCount} not yet in a batch · {sc.batches.length} batch{sc.batches.length === 1 ? '' : 'es'}</p>
+				<p class="text-lg font-bold tracking-wide uppercase">{sc.freeCount} not yet in a wave · {sc.batches.length} batch{sc.batches.length === 1 ? '' : 'es'}</p>
 			</div>
 			{#if data.admin}
 				<div class="flex flex-wrap items-center gap-3 border-b-2 border-border/15 px-4 py-3">
@@ -578,7 +578,7 @@
 					<li>
 						<button type="button" onclick={() => ((batchOpen = b.id), (startErr = ''))} class="flex h-full w-full flex-col gap-1 border-2 border-border bg-card p-3 text-left hover:bg-accent">
 							<span class="flex items-baseline justify-between gap-2">
-								<span class="font-display text-4xl leading-none font-black uppercase">Batch {b.name}</span>
+								<span class="font-display text-4xl leading-none font-black uppercase">Wave {b.name}</span>
 								<span class="border-2 border-border px-2 py-0.5 text-sm font-bold uppercase {b.gun_ms ? 'bg-primary text-primary-foreground' : ''}">{b.gun_ms ? 'Started' : 'Waiting'}</span>
 							</span>
 							<span class="font-bold uppercase">{b.members.length} runner{b.members.length === 1 ? '' : 's'}{g ? ` · ${g}` : ''}</span>
@@ -590,7 +590,7 @@
 						</button>
 					</li>
 				{:else}
-					<li class="col-span-full p-6 text-2xl text-muted-foreground">No batches yet in {sc.name}.{data.admin ? ' Press Roll to draw the first one.' : ''}</li>
+					<li class="col-span-full p-6 text-2xl text-muted-foreground">No waves yet in {sc.name}.{data.admin ? ' Press Roll to draw the first one.' : ''}</li>
 				{/each}
 			</ul>
 		{:else if !cat}
@@ -607,7 +607,7 @@
 				</div>
 			</div>
 			{#if cat.provisional && cat.rows.length}
-				<p class="px-6 py-2 text-lg font-bold">Finish times shown batch by batch. Places can still change until every batch is released.</p>
+				<p class="px-6 py-2 text-lg font-bold">Finish times shown wave by batch. Places can still change until every wave is released.</p>
 			{/if}
 			{#if cat.noStart}
 				<p class="border-b-2 border-border/15 bg-card px-4 py-2 text-lg font-bold text-destructive" role="alert">
@@ -674,18 +674,18 @@
 				{#if !data.kiosk}
 					<div class="flex flex-wrap items-center gap-2 border-b-2 border-border/15 px-4 py-3">
 						{#if catBatches.length}
-							<div class="pills" role="tablist" aria-label="Batch">
-								{#each [['all', 'All batches'], ['none', 'No batch']] as [id, label]}
+							<div class="pills" role="tablist" aria-label="Wave">
+								{#each [['all', 'All waves'], ['none', 'No wave']] as [id, label]}
 									<button type="button" role="tab" aria-selected={id === batchSel} onclick={() => ((batchSel = id as typeof batchSel), (batchCycle = false))}>{label}</button>
 								{/each}
 							</div>
-							<!-- one batch by its number, 1 to the last batch -->
+							<!-- one wave by its number, 1 to the last wave -->
 							<label class="pills items-center px-4 font-extrabold uppercase italic">
-								Batch
-								<input type="number" min="1" max={catBatches.length} step="1" value={batchNo} onchange={pickBatchNo} aria-label="Batch number, 1 to {catBatches.length}" class="mx-2 h-9 w-20 rounded-lg border bg-background px-2 text-center not-italic {batchNo ? 'border-primary ring-2 ring-primary' : 'border-foreground/25'}" />
+								Wave
+								<input type="number" min="1" max={catBatches.length} step="1" value={batchNo} onchange={pickBatchNo} aria-label="Wave number, 1 to {catBatches.length}" class="mx-2 h-9 w-20 rounded-lg border bg-background px-2 text-center not-italic {batchNo ? 'border-primary ring-2 ring-primary' : 'border-foreground/25'}" />
 								of {catBatches.length}
 							</label>
-							<div class="pills"><button type="button" aria-pressed={batchCycle} onclick={toggleCycle} disabled={!liveBatches.length} title="Shows each batch still on course for 10 seconds; batches whose runners have all finished are skipped">Cycle batches {batchCycle ? 'on' : 'off'} · {liveBatches.length} running</button></div>
+							<div class="pills"><button type="button" aria-pressed={batchCycle} onclick={toggleCycle} disabled={!liveBatches.length} title="Shows each wave still on course for 10 seconds; batches whose runners have all finished are skipped">Cycle waves {batchCycle ? 'on' : 'off'} · {liveBatches.length} running</button></div>
 						{/if}
 						<div class="pills ml-auto"><button type="button" aria-pressed={showLatest} onclick={() => (showLatest = !showLatest)}>Latest finishers {showLatest ? 'on' : 'off'}</button></div>
 						{@render zoomControls()}
@@ -777,7 +777,7 @@
 		<Dialog.Content class="max-h-[95vh] overflow-y-auto border-2 border-border sm:max-w-5xl" interactOutsideBehavior={roll.phase === 'rolling' ? 'ignore' : 'close'}>
 			<Dialog.Header>
 				<Dialog.Title class="font-display text-5xl leading-[0.85] font-black uppercase md:text-7xl">
-					{roll.batch ? `Batch ${roll.batch.name}` : 'Roll'} · {roll.cat.name}{roll.gender ? ` · ${genderName[roll.gender]}` : ''}
+					{roll.batch ? `Wave ${roll.batch.name}` : 'Roll'} · {roll.cat.name}{roll.gender ? ` · ${genderName[roll.gender]}` : ''}
 				</Dialog.Title>
 				<Dialog.Description class="text-lg">{roll.phase === 'done' ? `${roll.boxes.length} runner${roll.boxes.length === 1 ? '' : 's'} drawn. The batch is ready to start.` : `${roll.boxes.length} runner${roll.boxes.length === 1 ? '' : 's'} will be drawn at random, one at a time.`}</Dialog.Description>
 			</Dialog.Header>
@@ -802,7 +802,7 @@
 					<p class="h-14 content-center text-2xl font-bold uppercase">Rolling…</p>
 				{:else}
 					{@const done = roll.batch}
-					<button type="button" onclick={() => { closeRoll(); batchOpen = done?.id ?? null; startErr = ''; }} class="h-14 border-2 border-border bg-primary px-8 text-2xl font-bold text-primary-foreground uppercase">Open batch</button>
+					<button type="button" onclick={() => { closeRoll(); batchOpen = done?.id ?? null; startErr = ''; }} class="h-14 border-2 border-border bg-primary px-8 text-2xl font-bold text-primary-foreground uppercase">Open wave</button>
 					<button type="button" onclick={closeRoll} class="h-14 border-2 border-border bg-card px-8 text-2xl font-bold uppercase">Close</button>
 				{/if}
 			</div>
@@ -815,7 +815,7 @@
 		{@const g = batchGender(openBatch.members)}
 		<Dialog.Content class="max-h-[95vh] overflow-y-auto border-2 border-border sm:max-w-3xl">
 			<Dialog.Header>
-				<Dialog.Title class="font-display text-5xl leading-[0.85] font-black uppercase md:text-6xl">{sc.name} · Batch {openBatch.name}{g ? ` · ${g}` : ''}</Dialog.Title>
+				<Dialog.Title class="font-display text-5xl leading-[0.85] font-black uppercase md:text-6xl">{sc.name} · Wave {openBatch.name}{g ? ` · ${g}` : ''}</Dialog.Title>
 				<Dialog.Description class="text-lg">
 					{#if openBatch.gun_ms}Started at {new Date(openBatch.gun_ms).toLocaleTimeString()} · <b class="tabular-nums">{sinceStart(openBatch.gun_ms)}</b>{:else}{openBatch.members.length} runner{openBatch.members.length === 1 ? '' : 's'}, waiting for the start.{/if}
 				</Dialog.Description>

@@ -7,7 +7,7 @@
 
 export type Tag = { bib: string; station_id: number; at: number };
 export type Person = { bib: string; name: string; tag: string; category_id: number | null; batch_id: number | null; members?: string[] }; // members: a team's runners
-export type Batch = { id: number; name: string; category_id: number; gun_ms: number | null };
+export type Batch = { id: number; name: string; category_id: number; gun_ms: number | null; shared?: boolean }; // shared: made by a schedule import, the same number in every category is one wave
 
 export type RunnerState =
 	| 'tagged' // already read here

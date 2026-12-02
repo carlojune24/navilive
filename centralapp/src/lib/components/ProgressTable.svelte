@@ -68,7 +68,7 @@
 		<thead>
 			<tr class="bg-primary text-primary-foreground">
 				<th class="{pinRank} bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}">Rank</th>
-				<th class="{pinRunner} bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}">{batchOf ? 'Bib-Batch' : 'Bib'}</th>
+				<th class="{pinRunner} bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}">{batchOf ? 'Bib-Wave' : 'Bib'}</th>
 				{#if showDivision}<th class="px-3 py-2 font-bold tracking-wide uppercase {head}">Category</th>{/if}
 				<th class="px-3 py-2 font-bold tracking-wide uppercase {head}">Status</th>
 				{#each course as s, i (s.id)}

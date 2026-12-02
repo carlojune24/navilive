@@ -2,7 +2,8 @@ import { error, fail } from '@sveltejs/kit';
 import { pool, q } from '$lib/server/db';
 import { hashKey, newKey } from '$lib/server/apikey';
 import { lanAddresses } from '$lib/server/network';
-import { cleanTag, splitLine, parseBibs, parseCsv, parseTeamCsv, isTeamCsv, normGender, parseAge } from '$lib/import';
+import { cleanTag, splitLine, parseBibs, parseCsv, parseSchedule, sheetToText, parseTeamCsv, isTeamCsv, normGender, parseAge } from '$lib/import';
+import readExcel from 'read-excel-file/node';
 import { parseBrackets } from '$lib/results';
 import { parseConfig } from '$lib/awardcfg';
 import { LEVELS } from '$lib/release';
@@ -17,7 +18,7 @@ import { buildTrack, isTrack, type RawPoint, type Track } from '$lib/gpx';
 import { SERVICE_KEYS } from '$lib/services';
 import { defaultCourse } from '$lib/progress';
 import { PUBLIC_URL } from '$app/env/private';
-import { newBatch, startBatch } from '$lib/server/batches';
+import { clearBatch, deleteWave, importSchedule, newBatch, setWaveRelease, startBatch } from '$lib/server/batches';
 
 async function ev(slug: string) {
 	const [e] = await q<{ id: number; name: string; slug: string; published: boolean; api_key: string | null; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; live_start: boolean; roll_size: number }>(
@@ -46,7 +47,7 @@ export const load = async ({ params, url }) => {
 	const [categories, archived, batches, participants, stations, reads] = await Promise.all([
 		q('select c.id, c.name, c.sort, c.gun_ms, c.rank_by, c.release, count(p.id)::int as n from categories c left join participants p on p.category_id=c.id where c.event_id=$1 and c.archived_at is null group by c.id order by c.sort, c.name', [e.id]),
 		q('select id, name from categories where event_id=$1 and archived_at is not null order by sort, name', [e.id]),
-		q('select b.id, b.category_id, b.name, b.gun_ms, b.release, count(p.id)::int as n from batches b join categories c on c.id=b.category_id left join participants p on p.batch_id=b.id where c.event_id=$1 group by b.id order by b.category_id, (case when b.name ~ \'^[0-9]+$\' then b.name::int end), b.name', [e.id]),
+		q('select b.id, b.category_id, b.name, b.gun_ms, b.release, b.shared, count(p.id)::int as n from batches b join categories c on c.id=b.category_id left join participants p on p.batch_id=b.id where c.event_id=$1 group by b.id order by b.category_id, (case when b.name ~ \'^[0-9]+$\' then b.name::int end), b.name', [e.id]),
 		q('select p.id, p.bib, p.name, p.tag, p.gender, p.age, p.category_id, p.batch_id, p.penalty_ms::float8 as penalty_ms, p.penalty_note, p.wait_ms::float8 as wait_ms, p.wait_note, p.release, c.name as category, (select (extract(epoch from ph.updated_at)*1000)::bigint from participant_photos ph where ph.participant_id=p.id) as photo, (select coalesce(json_agg(json_build_object(\'id\', m.id, \'name\', m.name, \'gender\', m.gender, \'age\', m.age, \'tag\', m.tag) order by m.leg, m.id), \'[]\') from team_members m where m.participant_id=p.id) as members from participants p left join categories c on c.id=p.category_id where p.event_id=$1 order by p.bib', [e.id]),
 		q('select id, name, label, kind, ord, services from stations where event_id=$1 order by ord, id', [e.id]),
 		q(
@@ -153,12 +154,12 @@ export const actions = {
 		const f = await request.formData();
 		const cat = await categoryOf(e.id, f);
 		const name = String(f.get('name') ?? '').trim();
-		if (!cat || !name) return fail(400, { error: 'Batch name required' });
-		// a batch made after its category started runs on the category's clock, or its runners would lose their times
+		if (!cat || !name) return fail(400, { error: 'Wave name required' });
+		// a wave made after its category started runs on the category's clock, or its runners would lose their times
 		const added = await q('insert into batches(category_id, name, gun_ms) values($1,$2,(select gun_ms from categories where id=$1)) on conflict do nothing returning id', [cat, name]);
-		if (!added.length) return { warning: `Batch "${name}" already exists in this category. Nothing added.` };
+		if (!added.length) return { warning: `Wave "${name}" already exists in this category. Nothing added.` };
 	},
-	// Starts tab: the ticked runners of one category become the next numbered batch ("1", "2", ... shown as "Batch 1").
+	// Starts tab: the ticked runners of one category become the next numbered batch ("1", "2", ... shown as "Wave 1").
 	createBatch: async ({ request, params }) => {
 		const e = await ev(params.slug);
 		const f = await request.formData();
@@ -170,7 +171,7 @@ export const actions = {
 		try {
 			await c.query('begin');
 			await c.query('select 1 from categories where id=$1 for update', [cat]); // two clicks at once cannot take the same number
-			// all or nothing: a runner from another category or already in a batch stops the whole batch
+			// all or nothing: a runner from another category or already in a wave stops the whole batch
 			const ok = await c.query('select id from participants where event_id=$1 and category_id=$2 and batch_id is null and id = any($3)', [e.id, cat, ids]);
 			if (ok.rows.length !== ids.length) {
 				await c.query('rollback');
@@ -186,6 +187,53 @@ export const actions = {
 			c.release();
 		}
 	},
+	// Starts tab: a pasted start schedule (Wave + Race Number) becomes the waves of every category; the same number in two categories is one wave
+	importSchedule: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const f = await request.formData();
+		// pasted text and any number of .csv/.txt/.xlsx files (every sheet of an .xlsx), all in one import
+		const files = f.getAll('files').filter((x): x is File => x instanceof File && x.size > 0);
+		if (files.length > 20 || files.some((x) => x.size > 5_000_000)) return fail(400, { error: 'Up to 20 files, 5 MB each.' });
+		const texts: { name: string; text: string }[] = [{ name: 'Pasted text', text: String(f.get('schedule') ?? '') }];
+		for (const file of files) {
+			try {
+				if (/\.xlsx$/i.test(file.name)) for (const s of await readExcel(Buffer.from(await file.arrayBuffer()))) texts.push({ name: `${file.name} / ${s.sheet}`, text: sheetToText(s.data) });
+				else texts.push({ name: file.name, text: await file.text() });
+			} catch {
+				return fail(400, { error: `Could not read ${file.name}.` });
+			}
+		}
+		const rows: { heat: number; bib: string }[] = [];
+		const errors: string[] = [];
+		for (const t of texts.filter((x) => x.text.trim())) {
+			const r = parseSchedule(t.text);
+			rows.push(...r.rows);
+			errors.push(...r.errors.map((m) => `${t.name}: ${m}`));
+		}
+		if (!rows.length) return fail(400, { error: errors[0] ?? 'Paste the schedule or choose a file first.' });
+		return { scheduleImported: { ...(await importSchedule(e.id, rows)), errors: errors.slice(0, 5) } };
+	},
+	// All view: put runners (by bib, any category) into a wave number; each lands in their own category's batch of it
+	assignWave: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const f = await request.formData();
+		const wave = String(f.get('wave') ?? '').trim();
+		if (!/^[0-9]{1,9}$/.test(wave)) return fail(400, { error: 'Unknown wave' });
+		const { bibs, errors } = parseBibs(String(f.get('bibs') ?? ''));
+		if (errors.length) return fail(400, { error: errors.join('; ') });
+		if (!bibs.length) return fail(400, { error: 'No bib numbers found' });
+		// all or nothing: a bib that is not in this event stops the whole assignment, so a typo is never half-applied
+		const found = await q<{ bib: string }>('select bib from participants where event_id=$1 and category_id is not null and bib = any($2)', [e.id, bibs]);
+		const missing = bibs.filter((b) => !found.some((r) => r.bib === b));
+		if (missing.length) return fail(400, { error: `Nothing assigned. Not in this event (or no category): ${missing.join(', ')}` });
+		const r = await importSchedule(e.id, bibs.map((bib) => ({ heat: wave, bib })), true);
+		return { waveAssigned: r.runners, waveMoved: r.moved };
+	},
+	// All view: delete an unstarted wave in every category it is in
+	deleteWave: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		await deleteWave(e.id, await id(request));
+	},
 	// the live board's Start view (roll runners into batches and start them there) and how many runners one roll takes
 	setLiveStart: async ({ request, params }) => {
 		const e = await ev(params.slug);
@@ -200,7 +248,7 @@ export const actions = {
 		const e = await ev(params.slug);
 		await q('delete from batches where id=$1 and category_id in (select id from categories where event_id=$2)', [await id(request), e.id]);
 	},
-	// Put runners (by bib) into a batch of their category; "none" takes them out of any batch.
+	// Put runners (by bib) into a wave of their category; "none" takes them out of any wave.
 	assignBatch: async ({ request, params }) => {
 		const e = await ev(params.slug);
 		const f = await request.formData();
@@ -218,8 +266,8 @@ export const actions = {
 		let moved = 0;
 		if (batch) {
 			const taken = await q<{ bib: string; batch: string; gun_ms: string | null }>('select p.bib, b.name as batch, b.gun_ms from participants p join batches b on b.id=p.batch_id where p.event_id=$1 and p.category_id=$2 and p.bib = any($3) and p.batch_id<>$4', [e.id, cat, bibs, batch]);
-			if (taken.length && f.get('move') !== '1') return fail(400, { error: `Nothing assigned. Already in another batch (remove them there first): ${taken.map((t) => `${t.bib} in ${t.batch}`).join(', ')}` });
-			// force move: between any batches, started or not; the runner takes the new batch's start time
+			if (taken.length && f.get('move') !== '1') return fail(400, { error: `Nothing assigned. Already in another wave (remove them there first): ${taken.map((t) => `${t.bib} in ${t.batch}`).join(', ')}` });
+			// force move: between any waves, started or not; the runner takes the new batch's start time
 			moved = taken.length;
 		}
 		await q('update participants set batch_id=$3 where event_id=$1 and category_id=$2 and bib = any($4)', [e.id, cat, batch, bibs]);
@@ -229,12 +277,12 @@ export const actions = {
 		const e = await ev(params.slug);
 		await q('update participants set batch_id=null where id=$1 and event_id=$2', [await id(request), e.id]);
 	},
-	// Back to "not started" (a category reset also resets the batches that follow it)
+	// Back to "not started" (a category reset also resets the waves that follow it)
 	clearGun: async ({ request, params }) => {
 		const e = await ev(params.slug);
 		const f = await request.formData();
 		const target = Number(f.get('id'));
-		if (f.get('kind') === 'batch') await q('update batches set gun_ms=null where id=$1 and category_id in (select id from categories where event_id=$2)', [target, e.id]);
+		if (f.get('kind') === 'batch') await clearBatch(e.id, target);
 		else {
 			const [c] = await q<{ gun_ms: string | null }>('update categories set gun_ms=null where id=$1 and event_id=$2 returning (select gun_ms from categories where id=$1) as gun_ms', [target, e.id]);
 			if (c?.gun_ms) await q('update batches set gun_ms=null where category_id=$1 and gun_ms=$2', [target, c.gun_ms]);
@@ -242,7 +290,7 @@ export const actions = {
 		await q("select pg_notify('reads', $1)", [String(e.id)]);
 	},
 	// ms given = the organizer typed the time (a forgotten start, may overwrite); no ms = Start pressed now (first press only).
-	// A category start also starts every batch that has not started or still follows the category's old time.
+	// A category start also starts every wave that has not started or still follows the category's old time.
 	startGun: async ({ request, params }) => {
 		const e = await ev(params.slug);
 		const f = await request.formData();
@@ -712,24 +760,26 @@ export const actions = {
 		await q("insert into read_audit(event_id, read_id, action, reason) values($1,$2,'admin_add',$3)", [e.id, res[0].id, String(f.get('reason') ?? '').trim().slice(0, 200)]);
 		return { manualAdded: true };
 	},
-	// What the public live board shows. A batch may also 'inherit' its category's level; 'all' sets every category and clears the batch overrides.
+	// What the public live board shows. A batch may also 'inherit' its category's level; 'all' sets every category and clears the wave overrides.
 	setRelease: async ({ request, params }) => {
 		const e = await ev(params.slug);
 		const f = await request.formData();
 		const scope = String(f.get('scope'));
 		const level = String(f.get('level'));
 		const id = Number(f.get('id'));
-		if (!(LEVELS as string[]).includes(level) && !((scope === 'batch' || scope === 'runner') && level === 'inherit')) return fail(400, { error: 'Unknown level.' });
+		if (!(LEVELS as string[]).includes(level) && !((scope === 'batch' || scope === 'wave' || scope === 'runner') && level === 'inherit')) return fail(400, { error: 'Unknown level.' });
 		if (scope === 'all') {
 			await q('update categories set release=$2 where event_id=$1', [e.id, level]);
 			await q('update batches set release=null where category_id in (select id from categories where event_id=$1)', [e.id]);
 			await q('update participants set release=null where event_id=$1', [e.id]); // 'all' means all: one-off runner releases go too
 		} else if (scope === 'category') {
 			await q('update categories set release=$3 where id=$1 and event_id=$2', [id, e.id, level]);
+		} else if (scope === 'wave') {
+			await setWaveRelease(e.id, id, level === 'inherit' ? null : level);
 		} else if (scope === 'batch') {
 			await q('update batches set release=$3 where id=$1 and category_id in (select id from categories where event_id=$2)', [id, e.id, level === 'inherit' ? null : level]);
 		} else if (scope === 'runner') {
-			// one runner or team, released as soon as they finish, ahead of the rest of their batch
+			// one runner or team, released as soon as they finish, ahead of the rest of their wave
 			await q('update participants set release=$3 where id=$1 and event_id=$2', [id, e.id, level === 'inherit' ? null : level]);
 		} else return fail(400, { error: 'Unknown scope.' });
 		await q("select pg_notify('reads', $1)", [String(e.id)]); // open boards refetch

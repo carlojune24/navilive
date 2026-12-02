@@ -1,5 +1,30 @@
 import { describe, expect, it } from 'vitest';
-import { cleanTag, parseBibs, parseCsv, parseTeamCsv, isTeamCsv } from './import';
+import { cleanTag, parseBibs, parseCsv, parseSchedule, parseTeamCsv, isTeamCsv, sheetToText } from './import';
+
+describe('sheetToText', () => {
+	it('turns xlsx cells into tab text the schedule parser reads (numbers, dates and blanks)', () => {
+		const t = sheetToText([['Grit Rush'], [], ['Wave', 'Start Time', 'Race Number'], [23, new Date(0), 'D322'], [null, null, null]]);
+		expect(parseSchedule(t)).toEqual({ rows: [{ heat: 23, bib: 'D322' }], errors: [] });
+	});
+});
+
+describe('parseSchedule', () => {
+	it('skips a title row, finds Heat + Race Number, ignores the rest (tab or comma)', () => {
+		const r = parseSchedule('Grit Rush - DUO Start Schedule\n\nHeat\tStart Time\tRace Number\tTeam Name\n1\t10:00 AM\tD115\t50 Shades\n2\t10:10 AM\tD233\tTGM');
+		expect(r.rows).toEqual([{ heat: 1, bib: 'D115' }, { heat: 2, bib: 'D233' }]);
+		expect(parseSchedule('heat,bib\n3,A1').rows).toEqual([{ heat: 3, bib: 'A1' }]);
+	});
+	it('reports a missing header and bad rows', () => {
+		expect(parseSchedule('a,b\n1,2').errors).toHaveLength(1);
+		const r = parseSchedule('Heat,Race Number\nx,D1\n1,');
+		expect(r.rows).toEqual([]);
+		expect(r.errors).toHaveLength(1); // "1," is an empty slot, skipped quietly
+	});
+	it('accepts a Wave header and skips empty slots and comma-only padding rows', () => {
+		const r = parseSchedule('Wave,Start Time,Race Number,Team\n23,2:00 PM,D322,One More\n23,2:00 PM,,\n,,,\n,,,');
+		expect(r).toEqual({ rows: [{ heat: 23, bib: 'D322' }], errors: [] });
+	});
+});
 
 describe('parseBibs', () => {
 	it('expands ranges, keeps literals and leading zeros', () => {

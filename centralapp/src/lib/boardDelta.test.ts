@@ -92,13 +92,13 @@ describe('changeNotes', () => {
 	const who = (p: Person) => p.bib;
 	it('tells a move in or out of a started batch, not the unreleased shuffle', () => {
 		const next = snap({ participants: [person('A', 2), person('B', 2), person('C', 3)] });
-		expect(changeNotes(snap(), next, patch({ p: [person('A', 2)] }), who)).toEqual(['A moved Batch 1 → Batch 2']);
+		expect(changeNotes(snap(), next, patch({ p: [person('A', 2)] }), who)).toEqual(['A moved Wave 1 → Wave 2']);
 		const quiet = snap({ participants: [person('A', 1), person('B', 3), person('C', 3)] });
 		expect(changeNotes(snap(), quiet, patch({ p: [person('B', 3)] }), who)).toEqual([]);
 	});
 	it('added and removed', () => {
 		const next = snap({ participants: [person('B', 2), person('C', 3), person('D', 1)] });
-		expect(changeNotes(snap(), next, patch({ p: [person('D', 1)], pd: ['A'] }), who)).toEqual(['D added to Batch 1', 'A removed from Batch 1']);
+		expect(changeNotes(snap(), next, patch({ p: [person('D', 1)], pd: ['A'] }), who)).toEqual(['D added to Wave 1', 'A removed from Wave 1']);
 	});
 	it('stays quiet about the members of a batch that just released', () => {
 		const next = snap({ batches: [batch(1, 1000), batch(2, 2000), batch(3, null)], participants: [person('A', 1), person('B', 2), person('C', 3)] });

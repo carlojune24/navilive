@@ -2,7 +2,7 @@ export type TallySheet = { category: string; batch: string; runners: { bib: stri
 
 const byBib = (a: { bib: string }, b: { bib: string }) => a.bib.localeCompare(b.bib, undefined, { numeric: true });
 
-/** Merge the batch sheets of each category into one sheet (batch is ''), runners by bib. */
+/** Merge the wave sheets of each category into one sheet (batch is ''), runners by bib. */
 export function byCategory(sheets: TallySheet[]): TallySheet[] {
 	const out: TallySheet[] = [];
 	for (const s of sheets) {
@@ -13,7 +13,7 @@ export function byCategory(sheets: TallySheet[]): TallySheet[] {
 	return out;
 }
 
-/** One sheet per category and batch (runners without a batch last, as "No batch"), runners by bib. Empty groups are skipped. */
+/** One sheet per category and wave (runners without a wave last, as "No wave"), runners by bib. Empty groups are skipped. */
 export function groupTally(
 	categories: { id: number; name: string }[],
 	batches: { id: number; category_id: number; name: string }[],
@@ -24,7 +24,7 @@ export function groupTally(
 		const mine = participants.filter((p) => p.category_id === c.id);
 		const groups: [string, typeof mine][] = batches.filter((b) => b.category_id === c.id).map((b) => [b.name, mine.filter((p) => p.batch_id === b.id)]);
 		const known = new Set(batches.filter((b) => b.category_id === c.id).map((b) => b.id));
-		groups.push(['No batch', mine.filter((p) => p.batch_id === null || !known.has(p.batch_id))]);
+		groups.push(['No wave', mine.filter((p) => p.batch_id === null || !known.has(p.batch_id))]);
 		for (const [batch, rs] of groups)
 			if (rs.length) sheets.push({ category: c.name, batch, runners: rs.map((p) => ({ bib: p.bib, name: p.name ?? '' })).sort(byBib) });
 	}

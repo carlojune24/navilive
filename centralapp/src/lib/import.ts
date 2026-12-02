@@ -102,7 +102,37 @@ export function parseCsv(text: string, on = new Date()): { rows: Row[]; errors: 
 	return { rows, errors };
 }
 
-export type TeamMember = { name: string; gender: string; age: number | null; tag: string; extra: Record<string, string> };
+/** One spreadsheet sheet (rows of cells from an .xlsx) as tab-separated text, so it goes through the same parsers as a pasted sheet. Dates and empty cells become blank. */
+export function sheetToText(data: unknown[][]): string {
+	return data.map((r) => r.map((v) => (v === null || v === undefined || v instanceof Date ? '' : String(v).replace(/[\t\r\n]+/g, ' '))).join('\t')).join('\n');
+}
+
+/** A start schedule ("Wave"/"Heat" + "Race Number"/"Bib" columns, the rest ignored): which bib runs in which heat. A title row above the header is skipped. */
+export function parseSchedule(text: string): { rows: { heat: number; bib: string }[]; errors: string[] } {
+	const lines = text.replace(/^﻿/, '').split(/\r?\n/).filter((l) => l.trim());
+	const sep = (l: string) => [',', ';', '\t'].reduce((best, c) => (l.split(c).length > l.split(best).length ? c : best));
+	const h = lines.findIndex((l) => {
+		const t = splitLine(l, sep(l)).map((x) => x.toLowerCase());
+		return (t.includes('heat') || t.includes('wave')) && (t.includes('race number') || t.includes('bib'));
+	});
+	if (h < 0) return { rows: [], errors: ['Header row needs "Wave" (or "Heat") and "Race Number" (or "Bib") columns'] };
+	const d = sep(lines[h]);
+	const head = splitLine(lines[h], d).map((x) => x.toLowerCase());
+	const hi = head.includes('wave') ? head.indexOf('wave') : head.indexOf('heat');
+	const bi = head.includes('race number') ? head.indexOf('race number') : head.indexOf('bib');
+	const rows: { heat: number; bib: string }[] = [];
+	const errors: string[] = [];
+	lines.slice(h + 1).forEach((l, i) => {
+		const c = splitLine(l, d);
+		const heat = /^\d{1,4}$/.test(c[hi] ?? '') ? Number(c[hi]) : 0;
+		if (!c[bi]) return; // an empty slot in a wave (or Excel's padding rows): nothing to assign
+		if (!heat) return errors.push(`Row ${i + 1} after the header: "${c[bi]}" needs a whole-number wave`);
+		rows.push({ heat, bib: c[bi] });
+	});
+	return { rows, errors };
+}
+
+export type TeamMember ={ name: string; gender: string; age: number | null; tag: string; extra: Record<string, string> };
 export type TeamRow = { bib: string; team: string; category: string; members: TeamMember[] };
 
 /** The client's per-runner listing (First Name, Last Name, Team Name, DOB, ...). Rows with the same category + team name become one team. */

@@ -41,7 +41,7 @@ export function diffSnap(prev: Snap, next: Snap): PatchBody | null {
 	for (const p of next.participants) {
 		now.add(p.bib);
 		const o = before.get(p.bib);
-		if (p.batch_id !== null && fired.has(p.batch_id)) up.push(p); // the released batch's final team list, in full
+		if (p.batch_id !== null && fired.has(p.batch_id)) up.push(p); // the released wave's final team list, in full
 		else if (!o || !same(o, p)) {
 			const onlyBatch = o && o.batch_id !== p.batch_id && same({ ...o, batch_id: 0 }, { ...p, batch_id: 0 });
 			if (!(onlyBatch && !released(pb, o.batch_id) && !released(nb, p.batch_id))) up.push(p);
@@ -80,7 +80,7 @@ export function applyPatch<B extends Snap>(b: B, p: Patch): B {
 			placed.add(x.bib);
 			let y = up.get(x.bib) ?? x;
 			const keep = y.batch_id !== null ? rel?.get(y.batch_id) : undefined;
-			if (keep && !keep.has(y.bib)) y = { ...y, batch_id: null }; // was moved out of this batch before its gun
+			if (keep && !keep.has(y.bib)) y = { ...y, batch_id: null }; // was moved out of this wave before its gun
 			list.push(y);
 		}
 		// shortcut: a new person lands at the end, not in bib order, until the next full board (reconnect or the safety poll)
@@ -114,12 +114,12 @@ export function boardIsStale(cursor: string | undefined, incoming: string | unde
 	return !!a && !!b && a.e === b.e && b.n < a.n;
 }
 
-/** What a marshal should be told: only moves in or out of a batch that has already started. */
+/** What a marshal should be told: only moves in or out of a wave that has already started. */
 export function changeNotes(prev: Snap, next: Snap, p: Patch, who: (x: Person) => string): string[] {
 	const pb = new Map(prev.batches.map((b) => [b.id, b]));
 	const nb = new Map(next.batches.map((b) => [b.id, b]));
 	const live = (id: number | null) => id !== null && ((nb.get(id) ?? pb.get(id))?.gun_ms ?? null) !== null;
-	const label = (id: number) => `Batch ${(nb.get(id) ?? pb.get(id))?.name ?? id}`;
+	const label = (id: number) => `Wave ${(nb.get(id) ?? pb.get(id))?.name ?? id}`;
 	const before = new Map(prev.participants.map((x) => [x.bib, x]));
 	const fired = new Set(Object.values(p.rel ?? {}).flat()); // the release toast already says it
 	const out: string[] = [];

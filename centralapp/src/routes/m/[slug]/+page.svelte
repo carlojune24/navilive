@@ -156,7 +156,7 @@
 	const phase = (p: Person) => phases.get(p.bib) ?? phaseOf(p);
 	const isDone = (p: Person) => ['out', 'left', 'missed'].includes(phase(p));
 	const holding = $derived(now - lastTapAt < HOLD_MS);
-	// on course: their batch's gun (or, with no batch, their category's) has fired, or they have been read anywhere
+	// on course: their wave's gun (or, with no wave, their category's) has fired, or they have been read anywhere
 	const groupGun = (catId: number | null, batchId: number | null) => (batchId ? batchById.get(batchId)?.gun_ms : catById.get(catId ?? -1)?.gun_ms) ?? null;
 	const started = (p: Person) => groupGun(p.category_id, p.batch_id) !== null || seen.has(p.bib);
 	/** Which bottom-bar list a runner belongs to now. A missed runner is done, but can still be tapped IN from Done. */
@@ -214,25 +214,31 @@
 		return [...base].sort((a, b) => a.bib.localeCompare(b.bib, undefined, { numeric: true }));
 	});
 
-	// the list in sections, one per category and batch ("DUO · Batch 2"), in the board's own order, No batch last
+	// the list in sections, one per category and wave ("DUO · Wave 2"), in the board's own order, No wave last.
+	// A shared wave (from a schedule import) is one section for every category that has it ("Wave 41")
 	const catOrder = $derived(new Map(cats.map((c, i) => [c.id, i])));
 	const batchOrder = $derived(new Map((board?.batches ?? []).map((b, i) => [b.id, i])));
 	const sections = $derived.by(() => {
-		const m = new Map<string, { key: string; catId: number | null; batch: Batch | null; rows: Person[]; at: [number, number] }>();
+		type Sec = { key: string; catId: number | null; batch: Batch | null; batchIds: number[]; cats: number[]; rows: Person[]; at: [number, number] };
+		const m = new Map<string, Sec>();
 		for (const p of rows) {
-			const key = `${p.category_id ?? 0}|${p.batch_id ?? 0}`;
+			const batch = p.batch_id ? (batchById.get(p.batch_id) ?? null) : null;
+			const key = batch?.shared ? `w|${batch.name}` : `${p.category_id ?? 0}|${p.batch_id ?? 0}`;
 			let s = m.get(key);
-			if (!s) {
-				const batch = p.batch_id ? (batchById.get(p.batch_id) ?? null) : null;
-				m.set(key, (s = { key, catId: p.category_id, batch, rows: [], at: [catOrder.get(p.category_id ?? -1) ?? 1e9, batch ? (batchOrder.get(batch.id) ?? 1e8) : 1e9] }));
-			}
+			if (!s) m.set(key, (s = { key, catId: p.category_id, batch, batchIds: batch?.shared ? (board?.batches ?? []).filter((x) => x.shared && x.name === batch.name).map((x) => x.id) : batch ? [batch.id] : [], cats: [], rows: [], at: [1e9, 1e9] }));
 			s.rows.push(p);
+			const co = catOrder.get(p.category_id ?? -1) ?? 1e9;
+			if (p.category_id !== null && !s.cats.includes(p.category_id)) s.cats.push(p.category_id);
+			// a merged wave sorts after the last category it holds, so Wave 41 lands after DUO-MIXED's 23-40
+			s.at = [s.batch?.shared ? Math.max(s.at[0] === 1e9 ? -1 : s.at[0], co) : co, batch ? (batchOrder.get(batch.id) ?? 1e8) : 1e9];
 		}
 		return [...m.values()].sort((a, b) => a.at[0] - b.at[0] || a.at[1] - b.at[1]);
 	});
+	const secTitle = (s: { catId: number | null; batch: Batch | null; cats: number[] }) =>
+		s.batch?.shared ? `Wave ${s.batch.name}` : `${catById.get(s.catId ?? -1)?.name ?? 'No category'} · ${s.batch ? `Wave ${s.batch.name}` : 'No wave'}`;
 	/** Everyone in a section's group (not only the ones shown), and how many of them are done here. */
-	const groupTally = (catId: number | null, batchId: number | null) => {
-		const mem = (board?.participants ?? []).filter((p) => (batchId ? p.batch_id === batchId : p.category_id === catId && !p.batch_id));
+	const groupTally = (catId: number | null, batchIds: number[]) => {
+		const mem = (board?.participants ?? []).filter((p) => (batchIds.length ? batchIds.includes(p.batch_id ?? -1) : p.category_id === catId && !p.batch_id));
 		return { done: mem.filter(isDone).length, total: mem.length };
 	};
 
@@ -260,7 +266,7 @@
 			const members = bd.participants.filter((p) => p.batch_id === b.id);
 			if (!members.length || !members.every(isDone)) continue;
 			const last = Math.max(...members.map((p) => outs.get(p.bib)?.get(st) ?? seen.get(p.bib)?.get(st) ?? 0));
-			toast.success(`✓ ${catName(b)} Batch ${b.name} done — all ${members.length} through ${station ? shown(station) : ''}, last ${clock(last)}`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
+			toast.success(`✓ ${catName(b)} Wave ${b.name} done — all ${members.length} through ${station ? shown(station) : ''}, last ${clock(last)}`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
 			passed.push(id);
 		}
 		if (passed.length) announced = announced.filter((id) => !passed.includes(id));
@@ -418,9 +424,9 @@
 			return commitTap(p, 'out');
 		}
 		if (finished(p)) return;
-		// a mis-tap on a batch that has not started is the usual cause: ask first
+		// a mis-tap on a wave that has not started is the usual cause: ask first
 		const b = p.batch_id ? batchById.get(p.batch_id) : null;
-		if (b && !b.gun_ms) ask = { title: 'Batch not started', body: `${who(p)} is in Batch ${b.name}, which has not started yet. Tag anyway?`, action: 'Tag anyway', run: () => commitTap(p, 'wait') };
+		if (b && !b.gun_ms) ask = { title: 'Wave not started', body: `${who(p)} is in Wave ${b.name}, which has not started yet. Tag anyway?`, action: 'Tag anyway', run: () => commitTap(p, 'wait') };
 		else commitTap(p, 'wait');
 	}
 
@@ -552,7 +558,7 @@
 		}
 	}
 
-	// one toast however many guns went at once: "DUO Batch 4, 5 is GO"
+	// one toast however many guns went at once: "DUO Wave 4, 5 is GO"
 	function announce(batches: Batch[]) {
 		const all = newlyStarted(prevGuns, batches);
 		prevGuns = gunsOf(batches);
@@ -562,7 +568,7 @@
 		if (!fired.length) return;
 		const byCat = new Map<string, string[]>();
 		for (const x of fired) byCat.set(catName(x), [...(byCat.get(catName(x)) ?? []), x.name]);
-		const what = [...byCat].map(([c, ns]) => `${c} Batch ${ns.join(', ')}`).join(' · ');
+		const what = [...byCat].map(([c, ns]) => `${c} Wave ${ns.join(', ')}`).join(' · ');
 		toast(`● ${what} ${fired.length > 1 ? 'are' : 'is'} GO — gun ${clock(Math.max(...fired.map((x) => x.gun_ms ?? 0)))}`, { duration: TOAST_MS, ...loud('var(--start)', 'var(--background)', true) });
 		if (sound) alarm(); // one alarm however many went at once
 	}
@@ -579,7 +585,7 @@
 			const b = p.batch_id !== null ? batchById.get(p.batch_id) : undefined;
 			const from = board.stations.find((x) => x.id === o.station_id);
 			const key = `${b?.id ?? 0}|${o.station_id}`;
-			const g = groups.get(key) ?? groups.set(key, { label: `${b ? `${catName(b)} Batch ${b.name}` : 'Runners'} on the way from ${from ? shown(from) : 'the station before'}`, bibs: [] }).get(key)!;
+			const g = groups.get(key) ?? groups.set(key, { label: `${b ? `${catName(b)} Wave ${b.name}` : 'Runners'} on the way from ${from ? shown(from) : 'the station before'}`, bibs: [] }).get(key)!;
 			g.bibs.push(p.bib);
 		}
 		if (!groups.size) return;
@@ -598,7 +604,7 @@
 		announce(board.batches);
 		handoff(prev.tagged, board.tagged);
 		const notes = changeNotes(prev, board, p, who);
-		if (notes.length) toast(notes.length <= 3 ? notes.join(' · ') : `${notes.length} teams changed batch`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
+		if (notes.length) toast(notes.length <= 3 ? notes.join(' · ') : `${notes.length} teams changed wave`, { duration: TOAST_MS, ...loud('var(--primary)', 'var(--primary-foreground)', true) });
 		if (Date.now() - boardSavedAt > 30_000) saveBoard();
 	}
 
@@ -653,7 +659,7 @@
 		busy = false;
 	}
 
-	// Server-sent patches: the server sends each change as it happens (a tap, a batch released, a team moved) and the board is
+	// Server-sent patches: the server sends each change as it happens (a tap, a wave released, a team moved) and the board is
 	// patched in place. Only an unknown gap, a restart, or a phone that opens asks for the full board. The slow poll below stays as
 	// a safety net; this loop reconnects by itself after a drop (a dead phone signal, a deploy) and resumes from the last patch.
 	async function listen(signal: AbortSignal) {
@@ -1012,10 +1018,11 @@
 			{:else}
 				{#each sections as s (s.key)}
 					{@const gun = groupGun(s.catId, s.batch?.id ?? null)}
-					{@const t = groupTally(s.catId, s.batch?.id ?? null)}
-					<section class="space-y-2" aria-label="{catById.get(s.catId ?? -1)?.name ?? 'No category'} {s.batch ? `Batch ${s.batch.name}` : 'No batch'}">
+					{@const t = groupTally(s.catId, s.batchIds)}
+					<section class="space-y-2" aria-label={secTitle(s)}>
 						<h2 class="flex flex-wrap items-baseline gap-x-3 border-l-4 pl-2.5 sm:border-l-8 sm:pl-3" style="border-color:{gun !== null ? 'var(--start)' : 'var(--border)'}">
-							<span class="font-display text-xl font-black uppercase sm:text-2xl">{catById.get(s.catId ?? -1)?.name ?? 'No category'} &middot; {s.batch ? `Batch ${s.batch.name}` : 'No batch'}</span>
+							<span class="font-display text-xl font-black uppercase sm:text-2xl">{secTitle(s)}</span>
+							{#if s.batch?.shared}<span class="text-xs font-bold uppercase text-muted-foreground sm:text-sm">{s.cats.map((c) => catById.get(c)?.name ?? '').join(' · ')}</span>{/if}
 							<span class="text-xs font-bold uppercase text-muted-foreground sm:text-sm">{gun !== null ? `Go ${clock(gun)}` : 'Not started'} &middot; {t.done}/{t.total} done</span>
 						</h2>
 						<!-- 2 on a phone, 3 on a phone on its side or a small tablet, 4 on a laptop, 5 on a wide screen -->

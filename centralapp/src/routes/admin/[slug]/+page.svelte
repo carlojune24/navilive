@@ -34,7 +34,7 @@
 	let { data, form } = $props();
 	// the left menu picks the section with ?tab=...
 	const sections = ['participants', 'categories', 'starts', 'stations', 'route', 'progress', 'results', 'awards', 'reads', 'tally', 'bibs', 'marshal', 'release', 'count', 'data', 'connect', 'ready', 'sweep'];
-	const titles: Record<string, string> = { participants: 'Participants', categories: 'Categories', starts: 'Starts', stations: 'Stations', route: 'Route & map', progress: 'Progress', results: 'Results', awards: 'Awards', reads: 'Reads', tally: 'Tally sheets', bibs: 'Bib list', marshal: 'Marshal tap list', release: 'Batch release tally', count: 'Headcount', data: 'Station data', connect: 'Connect stations', ready: 'Race-day check', sweep: 'Still on course' };
+	const titles: Record<string, string> = { participants: 'Participants', categories: 'Categories', starts: 'Starts', stations: 'Stations', route: 'Route & map', progress: 'Progress', results: 'Results', awards: 'Awards', reads: 'Reads', tally: 'Tally sheets', bibs: 'Bib list', marshal: 'Marshal tap list', release: 'Wave release tally', count: 'Headcount', data: 'Station data', connect: 'Connect stations', ready: 'Race-day check', sweep: 'Still on course' };
 	// Progress page: the finish/checkpoint time override panel for one runner
 	// station 0 = the finish; else a checkpoint id from cps (Progress page only)
 	let ovr = $state<{ bib: string; name: string; at: string; day: string; start: number | null; station: number; finishAt: number | null; cps: { id: number; name: string; at: number | null }[] } | null>(null);
@@ -179,11 +179,16 @@
 			}
 		});
 	// a single runner's Release is one deliberate click on their row, so it does not ask
-	const setRelease = (scope: 'all' | 'category' | 'batch' | 'runner', id: number, level: string) =>
+	const setRelease = (scope: 'all' | 'category' | 'batch' | 'wave' | 'runner', id: number, level: string) =>
 		level === 'released' && scope !== 'runner'
 			? (ask = { title: 'Release results?', text: 'Show these results on the public live board?', ok: 'Release', run: () => void saveRelease(scope, id, level) })
 			: void saveRelease(scope, id, level);
-	async function saveRelease(scope: 'all' | 'category' | 'batch' | 'runner', id: number, level: string) {
+	// a shared wave is one batch per category: the wave's own batch ids, or just this one
+	const waveIds = (id: number): number[] => {
+		const w = data.batches.find((x: { id: number }) => x.id === id);
+		return w?.shared ? data.batches.filter((x: { shared: boolean; name: string }) => x.shared && x.name === w.name).map((x: { id: number }) => x.id) : [id];
+	};
+	async function saveRelease(scope: 'all' | 'category' | 'batch' | 'wave' | 'runner', id: number, level: string) {
 		const before = relOpt;
 		if (scope === 'all') {
 			relOpt = {
@@ -191,7 +196,8 @@
 				...Object.fromEntries(data.batches.map((b) => [`b${b.id}`, null])),
 				...Object.fromEntries(data.participants.filter((p) => p.release !== null).map((p) => [`p${p.id}`, null]))
 			};
-		} else relOpt = { ...relOpt, [`${scope === 'batch' ? 'b' : scope === 'runner' ? 'p' : 'c'}${id}`]: level === 'inherit' ? null : level };
+		} else if (scope === 'wave') relOpt = { ...relOpt, ...Object.fromEntries(waveIds(id).map((x) => [`b${x}`, level === 'inherit' ? null : level])) };
+		else relOpt = { ...relOpt, [`${scope === 'batch' ? 'b' : scope === 'runner' ? 'p' : 'c'}${id}`]: level === 'inherit' ? null : level };
 		relMsg = 'Saving…';
 		try {
 			const fd = new FormData();
@@ -212,10 +218,44 @@
 	let stEdit = $state<number | null>(null); // Stations page: the station being edited
 	let catSel = $state<number | null>(null); // Categories page: which category is shown
 	const catShown = $derived(data.categories.find((c) => c.id === catSel) ?? data.categories[0]);
-	// Starts page: tick runners of one category -> next batch; each batch is started and released on its own
+	// Starts page: tick runners of one category -> next wave; each wave is started and released on its own
 	let stCat = $state<number | null>(null);
 	const stShown = $derived(data.categories.find((c) => c.id === stCat) ?? data.categories[0]);
+	// "All categories" view: a shared wave (same number in several categories) is one card with every runner in it
+	let stAll = $state<boolean | null>(null); // null = on when a schedule import made shared waves
+	const stAllOn = $derived(stAll ?? data.batches.some((b) => b.shared));
+	let stGrp = $state<string | null>(null);
+	const stGroups = $derived.by(() => {
+		const m = new Map<string, { key: string; name: string; ids: number[]; gun_ms: number | string | null }>();
+		for (const b of data.batches) {
+			const key = b.shared ? `w${b.name}` : `b${b.id}`;
+			const g = m.get(key);
+			if (g) g.ids.push(b.id);
+			else m.set(key, { key, name: b.name, ids: [b.id], gun_ms: b.gun_ms });
+		}
+		const num = (n: string) => (/^[0-9]+$/.test(n) ? Number(n) : 1e9);
+		return [...m.values()]
+			.map((g) => ({ ...g, members: data.participants.filter((p) => g.ids.includes(p.batch_id ?? -1)) }))
+			.sort((a, z) => num(a.name) - num(z.name) || a.name.localeCompare(z.name));
+	});
+	const stGrpShown = $derived(stGroups.find((g) => g.key === stGrp) ?? stGroups[0]);
+	let stShowTeams = $state(false); // All view: full team cards instead of the compact wave chips
+	let schedOpen = $state(data.batches.length === 0); // the import card is only open by default while there are no waves
+	// the Next wave bar: the lowest-numbered wave with runners that has not started, and the last one that did
+	const nextWave = $derived(stGroups.find((g) => !g.gun_ms && g.members.length));
+	const lastStarted = $derived([...stGroups].reverse().find((g) => g.gun_ms));
+	// Undo of a Start from the Next wave bar: the same Reset the wave panel has (a shared wave resets in every category)
+	async function undoStart(id: number) {
+		const fd = new FormData();
+		fd.set('kind', 'batch');
+		fd.set('id', String(id));
+		await fetch('?tab=starts&/clearGun', { method: 'POST', body: fd, headers: { 'x-sveltekit-action': 'true' } });
+		await invalidateAll();
+	}
 	let stQ = $state('');
+	let schedText = $state(''); // pasted start schedule (Starts tab)
+	let schedFiles = $state(0); // how many schedule files are chosen
+	let schedInput = $state<HTMLInputElement>(); // to clear the chosen files after an import
 	let picked = $state<number[]>([]);
 	const stFree = $derived.by(() => {
 		const words = stQ.toLowerCase().split(/\s+/).filter(Boolean);
@@ -243,7 +283,7 @@
 		printing = false;
 	}
 	const progBatches = $derived(data.batches.filter((b) => b.category_id === progShown?.id));
-	// the shown category's runners, narrowed to one batch when picked
+	// the shown category's runners, narrowed to one wave when picked
 	const progRows = $derived.by(() => {
 		const rows = progShown?.progress ?? [];
 		if (progBatch === 'all' || !progBatches.length) return rows;
@@ -261,7 +301,7 @@
 			return words.every((w) => hay.includes(w));
 		});
 	});
-	// with All batches picked, a Batch column says which batch each runner is in
+	// with All waves picked, a Wave column says which batch each runner is in
 	const progBatchCol = $derived.by(() => {
 		if (progBatch !== 'all' || !progBatches.length) return undefined;
 		const name = new Map(data.participants.filter((p) => p.category_id === progShown?.id).map((p) => [p.bib, progBatches.find((b) => b.id === p.batch_id)?.name ?? null]));
@@ -377,11 +417,11 @@
 		const form = (e.currentTarget as HTMLElement).closest('form');
 		ask = { title: 'Reset start?', text: `Reset the start of ${label}? It goes back to Not started. Reads are kept.`, ok: 'Reset', run: () => form?.requestSubmit() };
 	};
-	// Delete batch asks first too; a started batch's runners lose its start time and fall back to the category's
+	// Delete wave asks first too; a started wave's runners lose its start time and fall back to the category's
 	const confirmDeleteBatch = (label: string, n: number, started: boolean, e: MouseEvent) => {
 		const form = (e.currentTarget as HTMLElement).closest('form');
-		const who = n ? `Its ${n} runner${n === 1 ? '' : 's'} go back to no batch.` : 'It has no runners.';
-		ask = { title: 'Delete batch?', text: `Delete ${label}? ${who}${started ? ' It has started: its runners will be timed from the category start instead.' : ''}`, ok: 'Delete', run: () => form?.requestSubmit() };
+		const who = n ? `Its ${n} runner${n === 1 ? '' : 's'} go back to no wave.` : 'It has no runners.';
+		ask = { title: 'Delete wave?', text: `Delete ${label}? ${who}${started ? ' It has started: its runners will be timed from the category start instead.' : ''}`, ok: 'Delete', run: () => form?.requestSubmit() };
 	};
 	// any one-click action that is hard to undo asks first, then submits its own form
 	const confirmSubmit = (title: string, text: string, ok: string, e: MouseEvent) => {
@@ -402,7 +442,7 @@
 	$effect(() => {
 		if (form?.warning) toast.warning(form.warning);
 	});
-	// Batch release tally: 0.45in rows on A4 (0.5in margins). Chrome fits 22 on one page; 21 leaves room for other browsers' margins
+	// Wave release tally: 0.45in rows on A4 (0.5in margins). Chrome fits 22 on one page; 21 leaves room for other browsers' margins
 	const RELEASE_ROWS_A4 = 21;
 	let releaseRows = $state(RELEASE_ROWS_A4);
 	let bibView = $state<'batch' | 'category'>('batch');
@@ -467,8 +507,8 @@
 	</form>
 {/snippet}
 
-{#snippet releaseButtons(scope: 'all' | 'category' | 'batch', id: number, current: string | null, follow = false, grid = false)}
-	<!-- grid: the batch cards on Progress, two buttons per row so they fit a narrow card -->
+{#snippet releaseButtons(scope: 'all' | 'category' | 'batch' | 'wave', id: number, current: string | null | undefined, follow = false, grid = false)}
+	<!-- grid: the wave cards on Progress, two buttons per row so they fit a narrow card -->
 	<div class={grid ? 'grid grid-cols-2 gap-1.5' : 'flex flex-wrap gap-2'}>
 		{#each ['checkpoints', 'released'] as lv}
 			<button type="button" aria-pressed={current === lv} onclick={() => setRelease(scope, id, lv)} class="h-10 border-2 border-border px-3 font-bold uppercase {grid ? 'text-sm' : ''} {current === lv ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">{levelName[lv as keyof typeof levelName]}</button>
@@ -477,7 +517,7 @@
 	</div>
 {/snippet}
 
-<!-- Progress table: release one runner or team as soon as they cross the finish, ahead of their batch -->
+<!-- Progress table: release one runner or team as soon as they cross the finish, ahead of their wave -->
 {#snippet runnerRelease(r: { bib: string; state: string })}
 	{@const p = data.participants.find((x) => x.bib === r.bib && x.category_id === progShown?.id)}
 	{#if p}
@@ -587,7 +627,7 @@
 	{#if printTab}
 		<!-- Printables: one menu item, one tab per sheet -->
 		<div class="flex flex-wrap gap-2 print:hidden" role="tablist" aria-label="Printables">
-			{#each [['tally', 'Tally sheets'], ['bibs', 'Bib list'], ['marshal', 'Marshal tap list'], ['release', 'Batch release tally'], ['count', 'Headcount']] as [id, label]}
+			{#each [['tally', 'Tally sheets'], ['bibs', 'Bib list'], ['marshal', 'Marshal tap list'], ['release', 'Wave release tally'], ['count', 'Headcount']] as [id, label]}
 				<a href="?tab={id}" role="tab" aria-selected={tab === id} class="flex h-11 items-center border-2 border-border px-4 text-lg font-bold uppercase {tab === id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">{label}</a>
 			{/each}
 		</div>
@@ -616,7 +656,7 @@
 	{#if form?.cleared !== undefined}<p class="border-2 border-border bg-card p-3 font-bold">Cleared {form.cleared} reads.</p>{/if}
 
 
-		<!-- one confirmation dialog for Reset start, Delete batch and Release results, on every tab -->
+		<!-- one confirmation dialog for Reset start, Delete wave and Release results, on every tab -->
 		<Dialog.Root open={ask !== null} onOpenChange={(o) => !o && (ask = null)}>
 			{#if ask}
 				<Dialog.Content class="border-2 border-border sm:max-w-md">
@@ -705,7 +745,7 @@
 											</div>
 											{#if data.batches.some((b) => b.category_id === p.category_id)}
 												<div class="w-40">
-													<Label class={lbl} for="eba{p.id}">Batch</Label>
+													<Label class={lbl} for="eba{p.id}">Wave</Label>
 													<select id="eba{p.id}" name="batch" class={field}>
 														<option value="">None</option>
 														{#each data.batches.filter((b) => b.category_id === p.category_id) as b}<option value={b.id} selected={b.id === p.batch_id}>{b.name}</option>{/each}
@@ -850,12 +890,40 @@
 		</div>
 		{/if}
 
-		<!-- STARTS: tick runners -> batch; start and release each batch; watch every category -->
+		<!-- STARTS: tick runners -> batch; start and release each wave; watch every category -->
 		{#if tab === 'starts'}
 		<div class="space-y-5">
-			{#if form?.batchCreated}<p class="border-2 border-border bg-card p-3 font-bold" role="status">Batch {form.batchCreated.name} created with {form.batchCreated.n} runner(s). It is queued until you press Start.</p>{/if}
+			<!-- Next wave: one tap from anywhere on the page. Pinned to the top so staff never scroll to a Start button -->
+			{#if stGroups.length}
+				<div class="sticky top-0 z-20 flex flex-wrap items-center gap-3 border-2 border-border bg-card p-3" role="region" aria-label="Next wave">
+					{#if nextWave}
+						{@const g = nextWave}
+						<div class="min-w-0 flex-1">
+							<p class="text-xs font-bold text-muted-foreground uppercase">Next wave{#if lastStarted} &middot; last started: Wave {lastStarted.name} at {new Date(Number(lastStarted.gun_ms)).toLocaleTimeString()}{/if}</p>
+							<p class="font-display text-4xl leading-none font-black uppercase">Wave {g.name} <span class="text-xl">({g.members.length} runner{g.members.length === 1 ? '' : 's'})</span></p>
+							<p class="truncate text-sm font-bold">{g.members.map((p) => `${p.bib} ${p.name}`).join(' · ')}</p>
+						</div>
+						<form method="POST" action="?tab=starts&/startGun" class="w-full sm:w-auto" use:enhance={() => {
+							const [name, id] = [g.name, g.ids[0]]; // the bar moves on to the next wave as soon as the page refreshes
+							return async ({ result, update }) => {
+								await update({ reset: false });
+								if (result.type === 'failure') return void toast.error(String(result.data?.error ?? 'Not started'));
+								toast.success(`Wave ${name} started ${new Date().toLocaleTimeString()}`, { duration: 10000, action: { label: 'Undo', onClick: () => void undoStart(id) } });
+							};
+						}}>
+							<input type="hidden" name="kind" value="batch" />
+							<input type="hidden" name="id" value={g.ids[0]} />
+							<Button type="submit" class="h-16 w-full px-10 font-display text-3xl font-black uppercase sm:w-auto" aria-label="Start Wave {g.name} now">Start Wave {g.name}</Button>
+						</form>
+					{:else}
+						<p class="font-display text-3xl font-black uppercase">All waves started</p>
+						{#if lastStarted}<p class="text-sm font-bold text-muted-foreground uppercase">Last: Wave {lastStarted.name} at {new Date(Number(lastStarted.gun_ms)).toLocaleTimeString()}</p>{/if}
+					{/if}
+				</div>
+			{/if}
+			{#if form?.batchCreated}<p class="border-2 border-border bg-card p-3 font-bold" role="status">Wave {form.batchCreated.name} created with {form.batchCreated.n} runner(s). It is queued until you press Start.</p>{/if}
 			{#if relMsg}<p class="font-bold {relMsg.startsWith('Not') ? 'text-destructive' : 'text-muted-foreground'}" role="status">{relMsg}</p>{/if}
-			<!-- the live board's Start view: roll random runners into the next batch and start it from the board -->
+			<!-- the live board's Start view: roll random runners into the next wave and start it from the board -->
 			<form method="POST" action="?tab=starts&/setLiveStart" use:enhance={() => async ({ update }) => update({ reset: false })} class="flex flex-wrap items-center gap-3 border-2 border-border bg-card p-3">
 				<label class="flex items-center gap-2 font-bold uppercase"><input type="checkbox" name="on" checked={data.liveStart.on} class="size-5" /> Start menu on the live board</label>
 				<label class="flex items-center gap-2 font-bold uppercase">Runners per roll <input type="number" name="size" min="1" max="500" value={data.liveStart.size} class="h-10 w-20 border-2 border-border bg-card px-2" required /></label>
@@ -863,15 +931,46 @@
 				{#if data.liveStart.on}<a href="/e/{data.event.slug}?view=start" target="_blank" class="font-bold underline">Open the live Start view</a>{/if}
 				{#if form?.liveStartSaved}<span class="text-muted-foreground" role="status">Saved ✓</span>{/if}
 			</form>
+			<!-- a start schedule (Wave + Race Number columns) becomes the waves of every category; the same wave number in two categories is one wave -->
+			<details bind:open={schedOpen} class="border-2 border-border bg-card">
+				<summary class="cursor-pointer bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase">Import start schedule <span class="font-sans text-sm font-bold">{schedOpen ? '' : '(click to open)'}</span></summary>
+				<form method="POST" action="?tab=starts&/importSchedule" enctype="multipart/form-data" use:enhance={() => async ({ result, update }) => {
+					await update({ reset: false });
+					if (result.type === 'success') (schedText = ''), (schedFiles = 0), (schedInput && (schedInput.value = ''));
+				}} class="space-y-3 p-4">
+					<p class="text-sm text-muted-foreground">Paste every category's schedule from Excel, or choose one or more files (.xlsx, .csv or .txt; every sheet of an .xlsx is read). It needs a "Wave" (or "Heat") and a "Race Number" column. Each runner goes into the wave of their own category, and the same wave number in two categories is one wave that starts together. Moved a team? Change its wave number in the sheet and import again. Runners in a wave that has started are never moved.</p>
+					<textarea name="schedule" bind:value={schedText} rows="5" aria-label="Start schedule" placeholder={'Wave\tRace Number\n1\tD115\n1\tD165\n2\tD233'} class="w-full border-2 border-border bg-card p-2 font-mono text-sm"></textarea>
+					<div class="flex flex-wrap items-center gap-2">
+						<input bind:this={schedInput} type="file" name="files" multiple accept=".xlsx,.csv,.txt" aria-label="Schedule files" onchange={(e) => (schedFiles = e.currentTarget.files?.length ?? 0)} class="text-sm" />
+						<Button type="submit" class="h-11 font-bold uppercase" disabled={!schedText.trim() && !schedFiles}>Create waves from schedule</Button>
+					</div>
+					{#if form?.scheduleImported}
+						{@const s = form.scheduleImported}
+						<div class="space-y-1 text-sm" role="status">
+							<p class="font-bold">{s.runners} runner{s.runners === 1 ? '' : 's'} put into {s.waves} wave{s.waves === 1 ? '' : 's'}.</p>
+							{#if s.missing.length}<p class="text-destructive">Race numbers not in this event, left out: {s.missing.join(', ')}</p>{/if}
+							{#if s.skipped.length}<p class="text-destructive">Already in a started wave, left alone: {s.skipped.join(', ')}</p>{/if}
+							{#each s.errors as err}<p class="text-destructive">{err}</p>{/each}
+						</div>
+					{/if}
+				</form>
+			</details>
 			<!-- one card per category: what has started and what the public board shows. Click one to work on it -->
 			<div class="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+				{#if data.categories.length > 1}
+					<button type="button" aria-pressed={stAllOn} onclick={() => ((stAll = true), (stGrp = null))} class="space-y-0.5 border-2 border-border p-2.5 text-left text-sm {stAllOn ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">
+						<span class="flex items-baseline justify-between gap-2 font-display text-2xl leading-none font-black uppercase"><span>All categories</span><span>{data.participants.length}</span></span>
+						<span class="block font-bold uppercase">{stGroups.length ? `${stGroups.filter((g) => g.gun_ms).length} of ${stGroups.length} waves started` : 'No waves yet'} · {data.participants.filter((p) => !p.batch_id).length} not in a wave</span>
+						<span class="block">Shared waves show as one, with every category's runners</span>
+					</button>
+				{/if}
 				{#each data.categories as c (c.id)}
 					{@const bs = data.batches.filter((b) => b.category_id === c.id)}
 					{@const st = countStates(data.participants.filter((p) => p.category_id === c.id).map((p) => p.bib))}
-					{@const on = c.id === stShown?.id}
-					<button type="button" aria-pressed={on} onclick={() => ((stCat = c.id), (stBatch = null), (picked = []), (stQ = ''))} class="space-y-0.5 border-2 border-border p-2.5 text-left text-sm {on ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">
+					{@const on = !stAllOn && c.id === stShown?.id}
+					<button type="button" aria-pressed={on} onclick={() => ((stAll = false), (stCat = c.id), (stBatch = null), (picked = []), (stQ = ''))} class="space-y-0.5 border-2 border-border p-2.5 text-left text-sm {on ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">
 						<span class="flex items-baseline justify-between gap-2 font-display text-2xl leading-none font-black uppercase"><span>{c.name}</span><span>{c.n}</span></span>
-						<span class="block font-bold uppercase">{bs.length ? `${bs.filter((b) => b.gun_ms).length} of ${bs.length} batches started` : 'No batches yet'} · {data.participants.filter((p) => p.category_id === c.id && !p.batch_id).length} not batched</span>
+						<span class="block font-bold uppercase">{bs.length ? `${bs.filter((b) => b.gun_ms).length} of ${bs.length} waves started` : 'No waves yet'} · {data.participants.filter((p) => p.category_id === c.id && !p.batch_id).length} not in a wave</span>
 						<span class="block">{st.finished} finished · {st.course} on course · {st.waiting} not started</span>
 						<span class="block">Live board: {levelName[catLevel(c.id) as keyof typeof levelName]}</span>
 					</button>
@@ -880,14 +979,116 @@
 				{/each}
 			</div>
 
-			{#if stShown}
+			{#if stAllOn}
 				<section class="border-2 border-border bg-card">
-					<h2 class="bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase">New batch from {stShown.name}</h2>
+					<div class="flex flex-wrap items-center justify-between gap-2 bg-primary px-4 py-2 text-primary-foreground">
+						<h2 class="font-display text-3xl font-black uppercase">All waves</h2>
+						<Button type="button" variant="outline" size="sm" class="text-foreground" aria-pressed={stShowTeams} onclick={() => (stShowTeams = !stShowTeams)}>{stShowTeams ? 'Compact waves' : 'Show teams on every card'}</Button>
+					</div>
+					{#each stGrpShown ? [stGrpShown] : [] as g (g.key)}
+						{@const st = countStates(g.members.map((p) => p.bib))}
+						{@const wb = data.batches.filter((x) => g.ids.includes(x.id))}
+						{@const shared = wb.some((x) => x.shared)}
+						{@const lvs = [...new Set(wb.map((x) => batchLevel(x)))]}
+						{@const own = lvs.length === 1 ? lvs[0] : undefined}
+						<div class="space-y-2 border-t-2 border-border/15 p-4 first:border-t-0">
+							<div class="flex flex-wrap items-center justify-between gap-3">
+								<div>
+									<span class="text-xl font-bold uppercase">Wave {g.name} <span class="font-normal text-muted-foreground">({g.members.length} runner{g.members.length === 1 ? '' : 's'})</span></span>
+									{#if g.members.length}<p class="font-bold break-words">{g.members.map((p) => p.bib).join(', ')}</p>{/if}
+								</div>
+								<span class="border-2 border-border px-2 py-1 font-bold uppercase {g.gun_ms ? 'bg-primary text-primary-foreground' : ''}">{g.gun_ms ? 'Started' : 'Queued'}</span>
+							</div>
+							<div class="flex flex-wrap items-center gap-3">{@render gunControls('batch', g.ids[0], g.gun_ms, `Wave ${g.name}`)}{#if g.ids.length > 1}<span class="text-xs font-bold text-muted-foreground uppercase">Starts every category's Wave {g.name} together</span>{/if}</div>
+							<div class="space-y-1">
+								<span class="font-bold uppercase">Live board: {own === undefined ? 'different per category' : own === null ? 'follows category' : levelName[own as keyof typeof levelName]}</span>
+								{@render releaseButtons('wave', g.ids[0], own, true)}
+							</div>
+							<p>{st.finished} finished · {st.course} on course · {st.waiting} not started</p>
+							<ul class="flex flex-wrap gap-2" aria-label="Runners in Wave {g.name}">
+								{#each g.members as p (p.id)}
+									<li class="flex items-center gap-2 border-2 border-border/30 py-1 pr-1 pl-2" title={stateOf.get(p.bib) ?? ''}>
+										<span class="font-bold">{p.bib}</span>
+										<span class="leading-tight">{p.name}<span class="block text-xs text-muted-foreground">{p.category}{#if p.members?.length} · {p.members.map((m: { name: string }) => m.name).join(' · ')}{/if}</span></span>
+										{#if !g.gun_ms}
+											<button type="button" onclick={() => (rmTarget = { id: p.id, bib: p.bib, name: p.name, batch: g.name })} class="size-7 font-bold hover:bg-accent" aria-label="Remove {p.bib} from Wave {g.name}">&times;</button>
+										{/if}
+									</li>
+								{:else}
+									<li class="text-muted-foreground">No runners in this wave.</li>
+								{/each}
+							</ul>
+							<!-- add or force-move runners by bib, from any category, also into a started wave (they take its start time); several bibs separated by commas -->
+							<form method="POST" action={shared ? '?tab=starts&/assignWave' : '?tab=starts&/assignBatch'} use:enhance={() => async ({ result, update }) => {
+								await update();
+								// say it where the click happened: the page-top error banner is off-screen here
+								if (result.type === 'failure') toast.error(String(result.data?.error ?? 'Nothing moved'));
+								else if (result.type === 'success') toast.success(result.data?.waveMoved || result.data?.batchMoved ? `Moved to Wave ${g.name}` : `Added to Wave ${g.name}`);
+							}} class="flex flex-wrap items-center gap-2">
+								{#if shared}
+									<input type="hidden" name="wave" value={g.name} />
+								{:else}
+									<input type="hidden" name="category" value={wb[0]?.category_id} />
+									<input type="hidden" name="batch" value={g.ids[0]} />
+									<input type="hidden" name="move" value="1" />
+								{/if}
+								<Input name="bibs" list="free-w{g.key}" placeholder="Add or move runner: bib (D12, D40…)" class="h-10 w-72 border-2" aria-label="Add or move runners to Wave {g.name}" required />
+								<datalist id="free-w{g.key}">{#each data.participants.filter((p) => !g.ids.includes(p.batch_id ?? -1) && (shared || p.category_id === wb[0]?.category_id)) as p (p.id)}<option value={p.bib}>{p.name} · {p.category}{p.batch_id ? ` · now in Wave ${data.batches.find((x) => x.id === p.batch_id)?.name}` : ''}</option>{/each}</datalist>
+								<Button type="submit" variant="outline" size="sm" class={small}>Add / move to Wave {g.name}</Button>
+							</form>
+							{#if !g.gun_ms}
+								<form method="POST" action={shared ? '?tab=starts&/deleteWave' : '?tab=starts&/deleteBatch'} use:enhance>
+									<input type="hidden" name="id" value={g.ids[0]} />
+									<Button type="button" onclick={(e) => confirmDeleteBatch(`Wave ${g.name}${g.ids.length > 1 ? ' in every category' : ''}`, g.members.length, false, e)} variant="outline" size="sm" class={small} title="Its runners go back to no wave">Delete wave</Button>
+								</form>
+							{/if}
+						</div>
+					{:else}
+						<p class="p-4 text-muted-foreground">No waves yet. Import a start schedule above, or pick a category to make one.</p>
+					{/each}
+					{#if stGroups.length}
+						{#if stShowTeams}
+							<div class="flex flex-wrap gap-2 border-t-2 border-border/15 p-3" role="tablist" aria-label="Wave">
+							{#each stGroups as g (g.key)}
+								<button type="button" role="tab" aria-selected={g.key === stGrpShown?.key} onclick={() => (stGrp = g.key)} class="flex w-56 flex-col gap-1 border-2 border-border p-3 text-left {g.key === stGrpShown?.key ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">
+									<span class="flex items-baseline justify-between gap-2">
+										<span class="font-display text-2xl leading-none font-black uppercase">Wave {g.name} <span class="text-lg">({g.members.length})</span></span>
+										<span class="text-xs font-bold uppercase">{g.gun_ms ? '● Started' : 'Queued'}</span>
+									</span>
+									{#each g.members as p (p.id)}
+										<span class="border-t border-current/20 pt-1 leading-tight first:border-t-0 first:pt-0">
+											<span class="flex items-baseline gap-2"><span class="text-base font-bold">{p.bib}</span><span class="min-w-0 text-sm font-bold break-words">{p.name}</span></span>
+											<span class="block text-xs uppercase opacity-70">{p.category}</span>
+										</span>
+									{:else}
+										<span class="text-base font-bold">No runners</span>
+									{/each}
+								</button>
+							{/each}
+							</div>
+						{:else}
+							<!-- compact: one chip per wave, so every wave and the panel above fit on one screen. Outlined ring = the next wave to start -->
+							<div class="grid grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] gap-2 border-t-2 border-border/15 p-3" role="tablist" aria-label="Wave">
+								{#each stGroups as g (g.key)}
+									<button type="button" role="tab" aria-selected={g.key === stGrpShown?.key} aria-label="Wave {g.name}, {g.members.length} runner{g.members.length === 1 ? '' : 's'}, {g.gun_ms ? 'started' : 'queued'}" onclick={() => (stGrp = g.key)} class="flex h-16 flex-col items-center justify-center border-2 border-border {g.key === stGrpShown?.key ? 'bg-primary text-primary-foreground' : g.gun_ms ? 'bg-muted text-muted-foreground' : 'bg-card hover:bg-accent'} {g.key === nextWave?.key ? 'outline-4 outline-offset-2 outline-foreground' : ''}">
+										<span class="font-display text-3xl leading-none font-black">{g.name}</span>
+										<span class="text-[11px] font-bold uppercase">{g.gun_ms ? '✓ ' : ''}{g.members.length}</span>
+									</button>
+								{/each}
+							</div>
+						{/if}
+					{/if}
+				</section>
+			{/if}
+
+			{#if stShown && !stAllOn}
+				<section class="border-2 border-border bg-card">
+					<h2 class="bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase">New wave from {stShown.name}</h2>
 					<form method="POST" action="?tab=starts&/createBatch" use:enhance={() => async ({ result, update }) => {
 						await update();
 						if (result.type !== 'success') return;
 						picked = [];
-						// open the tab of the batch just created
+						// open the tab of the wave just created
 						const made = (result.data as { batchCreated?: { name: string } } | undefined)?.batchCreated?.name;
 						stBatch = data.batches.find((b) => b.category_id === stShown?.id && b.name === made)?.id ?? null;
 					}} class="space-y-3 p-4">
@@ -898,14 +1099,14 @@
 							<Input bind:value={stQ} placeholder="Search by bib or name" class="h-11 w-full border-2 sm:w-72" aria-label="Search runners in {stShown.name}" />
 							<Button type="button" variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (picked = [...new Set([...picked, ...stFree.map((p) => p.id)])])}>Tick all shown ({stFree.length})</Button>
 							<Button type="button" variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (picked = [])}>Clear</Button>
-							<Button type="submit" class="h-11 font-bold uppercase" disabled={!picked.length}>Create Batch {stNext} with {picked.length} runner{picked.length === 1 ? '' : 's'}</Button>
+							<Button type="submit" class="h-11 font-bold uppercase" disabled={!picked.length}>Create Wave {stNext} with {picked.length} runner{picked.length === 1 ? '' : 's'}</Button>
 						</div>
 						<ul class="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-8">
 							{#each stFree as p (p.id)}
 								{@const on = picked.includes(p.id)}
 								<li><label class="flex h-full cursor-pointer items-center gap-2 border-2 border-border px-2.5 py-1.5 text-sm {on ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}"><input type="checkbox" checked={on} onchange={() => (picked = on ? picked.filter((x) => x !== p.id) : [...picked, p.id])} class="size-4 shrink-0" /><span class="min-w-0 leading-tight"><span class="block font-bold">{p.bib}</span><span class="block break-words">{p.name}</span></span></label></li>
 							{:else}
-								<li class="col-span-full py-2 text-muted-foreground">{stQ ? 'No free runner matches that.' : 'Everyone in this category is already in a batch.'}</li>
+								<li class="col-span-full py-2 text-muted-foreground">{stQ ? 'No free runner matches that.' : 'Everyone in this category is already in a wave.'}</li>
 							{/each}
 						</ul>
 					</form>
@@ -915,16 +1116,16 @@
 					<div class="flex flex-wrap items-center justify-between gap-2 bg-primary px-4 py-2 text-primary-foreground">
 						<h2 class="font-display text-3xl font-black uppercase">{stShown.name} batches</h2>
 						{#if stBatches.length}
-							<Button type="button" variant="outline" size="sm" class="text-foreground" onclick={() => copy('batches', stBatches.map((b) => `BATCH ${b.name} ${stShown.name.slice(0, 3).toUpperCase()}\n${data.participants.filter((p) => p.batch_id === b.id).map((p) => p.bib).join('\n')}`).join('\n\n'))}>{copied === 'batches' ? 'Copied' : 'Copy batches as text'}</Button>
+							<Button type="button" variant="outline" size="sm" class="text-foreground" onclick={() => copy('batches', stBatches.map((b) => `WAVE ${b.name} ${stShown.name.slice(0, 3).toUpperCase()}\n${data.participants.filter((p) => p.batch_id === b.id).map((p) => p.bib).join('\n')}`).join('\n\n'))}>{copied === 'batches' ? 'Copied' : 'Copy waves as text'}</Button>
 						{/if}
 					</div>
 					{#if stBatches.length}
-						<div class="flex flex-wrap gap-2 border-b-2 border-border/15 p-3" role="tablist" aria-label="Batch">
+						<div class="flex flex-wrap gap-2 border-b-2 border-border/15 p-3" role="tablist" aria-label="Wave">
 							{#each stBatches as b (b.id)}
-								<!-- a card per batch: its bibs show under the name, so a runner's batch is found at a glance -->
+								<!-- a card per wave: its bibs show under the name, so a runner's batch is found at a glance -->
 								<button type="button" role="tab" aria-selected={b.id === stBatchShown?.id} onclick={() => (stBatch = b.id)} class="flex w-56 flex-col gap-1 border-2 border-border p-3 text-left {b.id === stBatchShown?.id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">
 									<span class="flex items-baseline justify-between gap-2">
-										<span class="font-display text-2xl leading-none font-black uppercase">Batch {b.name} <span class="text-lg">({b.n})</span></span>
+										<span class="font-display text-2xl leading-none font-black uppercase">Wave {b.name} <span class="text-lg">({b.n})</span></span>
 										<span class="text-xs font-bold uppercase">{b.gun_ms ? '● Started' : 'Queued'}</span>
 									</span>
 									{#each data.participants.filter((p) => p.batch_id === b.id) as p (p.id)}
@@ -945,53 +1146,53 @@
 						<div class="space-y-2 border-t-2 border-border/15 p-4 first:border-t-0">
 							<div class="flex flex-wrap items-center justify-between gap-3">
 								<div>
-									<span class="text-xl font-bold uppercase">Batch {b.name} <span class="font-normal text-muted-foreground">({members.length} runner{members.length === 1 ? '' : 's'})</span></span>
+									<span class="text-xl font-bold uppercase">Wave {b.name} <span class="font-normal text-muted-foreground">({members.length} runner{members.length === 1 ? '' : 's'})</span></span>
 									{#if members.length}<p class="font-bold break-words">{members.map((p) => p.bib).join(', ')}</p>{/if}
 								</div>
 								<span class="border-2 border-border px-2 py-1 font-bold uppercase {b.gun_ms ? 'bg-primary text-primary-foreground' : ''}">{b.gun_ms ? 'Started' : 'Queued'}</span>
 							</div>
-							<div class="flex flex-wrap items-center gap-3">{@render gunControls('batch', b.id, b.gun_ms, `${stShown.name} Batch ${b.name}`)}</div>
+							<div class="flex flex-wrap items-center gap-3">{@render gunControls('batch', b.id, b.gun_ms, `${stShown.name} Wave ${b.name}`)}{#if b.shared}<span class="text-xs font-bold text-muted-foreground uppercase" title="Made by a schedule import: Start and Reset act on this wave number in every category">Same wave in every category</span>{/if}</div>
 							<div class="space-y-1">
 								<span class="font-bold uppercase">Live board: {levelName[(own ?? catLevel(stShown.id)) as keyof typeof levelName]}{own === null ? ' (follows category)' : ''}</span>
 								{@render releaseButtons('batch', b.id, own, true)}
 							</div>
 							<p>{st.finished} finished · {st.course} on course · {st.waiting} not started</p>
-							<ul class="flex flex-wrap gap-2" aria-label="Runners in Batch {b.name}">
+							<ul class="flex flex-wrap gap-2" aria-label="Runners in Wave {b.name}">
 								{#each members as p (p.id)}
 									<li class="flex items-center gap-2 border-2 border-border/30 py-1 pr-1 pl-2" title={stateOf.get(p.bib) ?? ''}>
 										<span class="font-bold">{p.bib}</span>
 										<span class="leading-tight">{p.name}{#if p.members?.length}<span class="block text-xs text-muted-foreground">{p.members.map((m: { name: string }) => m.name).join(' · ')}</span>{/if}</span>
 										{#if !b.gun_ms}
-											<button type="button" onclick={() => (rmTarget = { id: p.id, bib: p.bib, name: p.name, batch: b.name })} class="size-7 font-bold hover:bg-accent" aria-label="Remove {p.bib} from Batch {b.name}">&times;</button>
+											<button type="button" onclick={() => (rmTarget = { id: p.id, bib: p.bib, name: p.name, batch: b.name })} class="size-7 font-bold hover:bg-accent" aria-label="Remove {p.bib} from Wave {b.name}">&times;</button>
 										{/if}
 									</li>
 								{:else}
-									<li class="text-muted-foreground">No runners in this batch.</li>
+									<li class="text-muted-foreground">No runners in this wave.</li>
 								{/each}
 							</ul>
-							<!-- add or force-move runners by bib, also into a started batch (they take its start time); several bibs separated by commas -->
+							<!-- add or force-move runners by bib, also into a started wave (they take its start time); several bibs separated by commas -->
 								<form method="POST" action="?tab={tab}&/assignBatch" use:enhance={() => async ({ result, update }) => {
 									await update();
 									// say it where the click happened: the page-top error banner is off-screen here
 									if (result.type === 'failure') toast.error(String(result.data?.error ?? 'Nothing moved'));
-									else if (result.type === 'success') toast.success(result.data?.batchMoved ? `Moved to Batch ${b.name}` : `Added to Batch ${b.name}`);
+									else if (result.type === 'success') toast.success(result.data?.batchMoved ? `Moved to Wave ${b.name}` : `Added to Wave ${b.name}`);
 								}} class="flex flex-wrap items-center gap-2">
 									<input type="hidden" name="category" value={stShown.id} />
 									<input type="hidden" name="batch" value={b.id} />
 									<input type="hidden" name="move" value="1" />
-									<Input name="bibs" list="free-{b.id}" placeholder="Add or move runner: bib (D12, D40…)" class="h-10 w-72 border-2" aria-label="Add or move runners to Batch {b.name}" required />
-									<datalist id="free-{b.id}">{#each data.participants.filter((p) => p.category_id === stShown?.id && p.batch_id !== b.id) as p (p.id)}<option value={p.bib}>{p.name}{p.batch_id ? ` · now in Batch ${data.batches.find((x) => x.id === p.batch_id)?.name}` : ''}</option>{/each}</datalist>
-									<Button type="submit" variant="outline" size="sm" class={small}>Add / move to Batch {b.name}</Button>
+									<Input name="bibs" list="free-{b.id}" placeholder="Add or move runner: bib (D12, D40…)" class="h-10 w-72 border-2" aria-label="Add or move runners to Wave {b.name}" required />
+									<datalist id="free-{b.id}">{#each data.participants.filter((p) => p.category_id === stShown?.id && p.batch_id !== b.id) as p (p.id)}<option value={p.bib}>{p.name}{p.batch_id ? ` · now in Wave ${data.batches.find((x) => x.id === p.batch_id)?.name}` : ''}</option>{/each}</datalist>
+									<Button type="submit" variant="outline" size="sm" class={small}>Add / move to Wave {b.name}</Button>
 								</form>
 							{#if !b.gun_ms}
 								<form method="POST" action="?tab={tab}&/deleteBatch" use:enhance>
 									<input type="hidden" name="id" value={b.id} />
-									<Button type="button" onclick={(e) => confirmDeleteBatch(`${stShown.name} Batch ${b.name}`, members.length, false, e)} variant="outline" size="sm" class={small} title="Its runners go back to the list above">Delete batch</Button>
+									<Button type="button" onclick={(e) => confirmDeleteBatch(`${stShown.name} Wave ${b.name}`, members.length, false, e)} variant="outline" size="sm" class={small} title="Its runners go back to the list above">Delete wave</Button>
 								</form>
 							{/if}
 						</div>
 					{:else}
-						<p class="p-4 text-muted-foreground">No batches yet. Tick runners above and create one.</p>
+						<p class="p-4 text-muted-foreground">No waves yet. Tick runners above and create one.</p>
 					{/each}
 				</section>
 			{/if}
@@ -1004,7 +1205,7 @@
 				<Dialog.Content class="border-2 border-border sm:max-w-md">
 					<Dialog.Header>
 						<Dialog.Title class="font-display text-4xl leading-[0.85] font-black uppercase">Remove runner?</Dialog.Title>
-						<Dialog.Description><b>{rmTarget.bib} {rmTarget.name}</b> will be taken out of Batch {rmTarget.batch} and go back to the free list.</Dialog.Description>
+						<Dialog.Description><b>{rmTarget.bib} {rmTarget.name}</b> will be taken out of Wave {rmTarget.batch} and go back to the free list.</Dialog.Description>
 					</Dialog.Header>
 					<form method="POST" action="?tab=starts&/removeFromBatch" use:enhance={() => async ({ update }) => { await update(); rmTarget = null; }} class="flex gap-2">
 						<input type="hidden" name="id" value={rmTarget.id} />
@@ -1107,11 +1308,11 @@
 						<div class="flex flex-wrap items-center gap-3"><span class="w-40 font-display text-2xl leading-none font-black uppercase">{cat.name}</span>{@render releaseButtons('category', cat.id, catLevel(cat.id))}</div>
 					{/each}
 					{#if progBatches.length}
-						<!-- one card per batch: its bibs, how many finished, what the board shows, and its own buttons; folded so many batches don't bury the table -->
+						<!-- one card per wave: its bibs, how many finished, what the board shows, and its own buttons; folded so many batches don't bury the table -->
 						<details class="group border-2 border-border">
 						<summary class="flex cursor-pointer list-none items-center gap-3 p-3 font-display text-xl font-black uppercase select-none [&::-webkit-details-marker]:hidden">
 							<span class="inline-block transition-transform group-open:rotate-90" aria-hidden="true">▶</span>
-							Batches ({progBatches.length})
+							Waves ({progBatches.length})
 							<span class="font-sans text-sm font-bold tracking-wide text-muted-foreground">{progBatches.filter((b) => b.gun_ms).length} started · {progBatches.filter((b) => (batchLevel(b) ?? catLevel(b.category_id)) === 'released').length} released</span>
 						</summary>
 						<ul class="grid gap-3 border-t-2 border-border p-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
@@ -1121,9 +1322,9 @@
 								{@const bibs = data.participants.filter((p) => p.batch_id === b.id).map((p) => p.bib)}
 								{@const st = countStates(bibs)}
 								<li class="flex flex-col gap-2 border-2 p-3 {shows === 'released' ? 'border-start' : 'border-border'}">
-									<button type="button" onclick={() => (progBatch = b.id)} class="text-left" title="Show only this batch in the table below">
+									<button type="button" onclick={() => (progBatch = b.id)} class="text-left" title="Show only this wave in the table below">
 										<span class="flex items-baseline justify-between gap-2">
-											<span class="font-display text-2xl leading-none font-black uppercase">Batch {b.name} <span class="text-lg">({bibs.length})</span></span>
+											<span class="font-display text-2xl leading-none font-black uppercase">Wave {b.name} <span class="text-lg">({bibs.length})</span></span>
 											<span class="text-xs font-bold uppercase">{b.gun_ms ? '● Started' : 'Queued'}</span>
 										</span>
 										<span class="mt-1 block font-bold break-words">{bibs.join(', ') || 'No runners'}</span>
@@ -1146,8 +1347,8 @@
 				</div>
 			{/if}
 			{#if progBatches.length}
-				<div class="flex flex-wrap gap-2 print:hidden" role="tablist" aria-label="Batch">
-					{#each [['all', 'All batches'], ...progBatches.map((b) => [b.id, b.name]), ['none', 'No batch']] as [id, label]}
+				<div class="flex flex-wrap gap-2 print:hidden" role="tablist" aria-label="Wave">
+					{#each [['all', 'All waves'], ...progBatches.map((b) => [b.id, b.name]), ['none', 'No wave']] as [id, label]}
 						<button type="button" role="tab" aria-selected={id === progBatch} onclick={() => (progBatch = id as typeof progBatch)} class="h-11 border-2 border-border px-4 text-lg font-bold uppercase {id === progBatch ? 'bg-primary text-primary-foreground' : 'bg-card'}">{label}</button>
 					{/each}
 				</div>
@@ -1159,7 +1360,7 @@
 				{@const missedReads = progRows.reduce((n, r) => n + r.missed.length, 0)}
 				{@const corrected = progRows.filter((r) => overrideOf(r.bib)).length}
 				{@const pmin = (ms: number) => Math.round((ms / 60000) * 100) / 100}
-				<h2 class="hidden font-display text-3xl font-black uppercase print:block">{data.event.name} · Progress · {c.name}{progBatch === 'all' || !progBatches.length ? '' : progBatch === 'none' ? ' · No batch' : ` · Batch ${progBatches.find((b) => b.id === progBatch)?.name ?? ''}`} <span class="text-base font-normal">printed {new Date(now).toLocaleString()}</span></h2>
+				<h2 class="hidden font-display text-3xl font-black uppercase print:block">{data.event.name} · Progress · {c.name}{progBatch === 'all' || !progBatches.length ? '' : progBatch === 'none' ? ' · No wave' : ` · Wave ${progBatches.find((b) => b.id === progBatch)?.name ?? ''}`} <span class="text-base font-normal">printed {new Date(now).toLocaleString()}</span></h2>
 				<section class="border-2 border-border bg-card print:border-0 print:[print-color-adjust:exact] print:[zoom:0.65]">
 					<h3 class="flex flex-wrap items-center justify-between gap-2 bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase">
 						<span class="flex flex-wrap items-center gap-3">
@@ -1320,7 +1521,7 @@
 							{#if resSel !== 'all'}<button type="button" class="border-2 border-primary-foreground px-3 py-1 text-sm font-bold tracking-wide uppercase print:hidden" onclick={() => window.print()}>Print</button>{/if}
 						</span>
 					</h3>
-					<p class="border-b-2 border-border/15 px-4 py-2 text-muted-foreground">Ranked by: {c.rankBy === 'finish' ? 'first across the finish line' : c.rankBy === 'chip' ? "shortest time from each runner's own start read" : 'shortest time from the category or batch start'}</p>
+					<p class="border-b-2 border-border/15 px-4 py-2 text-muted-foreground">Ranked by: {c.rankBy === 'finish' ? 'first across the finish line' : c.rankBy === 'chip' ? "shortest time from each runner's own start read" : 'shortest time from the category or wave start'}</p>
 					{#if c.badStart}
 						<p class="border-b-2 border-border/15 px-4 py-2 font-bold text-destructive" role="alert">{c.badStart} {c.badStart === 1 ? 'runner has' : 'runners have'} a finish at or before the start time, so no time — the start was probably set too late. Correct it on the Categories page; no reads were lost.</p>
 					{/if}
@@ -1373,13 +1574,13 @@
 		</div>
 		{/if}
 
-		<!-- TALLY: printable sheets to write finish times by hand, one batch per long bond page -->
+		<!-- TALLY: printable sheets to write finish times by hand, one wave per long bond page -->
 		{#if tab === 'tally'}
 		{@const sheets = groupTally(printable, data.batches, data.participants)}
 		<div class="space-y-5">
 			<div class="flex flex-wrap items-center gap-3 print:hidden">
 				<Button class="h-11 font-bold uppercase" onclick={() => window.print()} disabled={!sheets.length}>Print tally sheets</Button>
-				<p class="text-muted-foreground">One sheet per category and batch, runners by bib, packed onto each page (a batch is never split across pages unless it is longer than a page). Prints on long bond paper (8.5 &times; 13 in): pick that size in the print dialog if it is not already selected.</p>
+				<p class="text-muted-foreground">One sheet per category and wave, runners by bib, packed onto each page (a wave is never split across pages unless it is longer than a page). Prints on long bond paper (8.5 &times; 13 in): pick that size in the print dialog if it is not already selected.</p>
 			</div>
 			{@render catPicker()}
 			{#each sheets as s}
@@ -1423,11 +1624,11 @@
 			<div class="flex flex-wrap items-center gap-3 print:hidden">
 				<Button class="h-11 font-bold uppercase" onclick={() => window.print()} disabled={!sheets.length}>Print bib list</Button>
 				<div class="flex gap-2" role="group" aria-label="List by">
-					{#each [['batch', 'Per batch'], ['category', 'Per category']] as [id, label]}
+					{#each [['batch', 'Per wave'], ['category', 'Per category']] as [id, label]}
 						<button type="button" aria-pressed={bibView === id} class="h-11 border-2 border-border px-4 font-bold uppercase {bibView === id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}" onclick={() => (bibView = id as 'batch' | 'category')}>{label}</button>
 					{/each}
 				</div>
-				<p class="text-muted-foreground">Checklist for the organizer: tick each runner once they have registered and their bib is written. {bibView === 'batch' ? 'One list per category and batch, packed onto each page (a batch is never split across pages unless it is longer than a page)' : 'One list per category, starting on a new page'}, runners by bib. Prints on long bond paper (8.5 &times; 13 in).</p>
+				<p class="text-muted-foreground">Checklist for the organizer: tick each runner once they have registered and their bib is written. {bibView === 'batch' ? 'One list per category and wave, packed onto each page (a wave is never split across pages unless it is longer than a page)' : 'One list per category, starting on a new page'}, runners by bib. Prints on long bond paper (8.5 &times; 13 in).</p>
 			</div>
 			{@render catPicker()}
 			{#each sheets as s, i}
@@ -1502,24 +1703,24 @@
 		</div>
 		{/if}
 
-		<!-- BATCH RELEASE TALLY: blank A4 sheet, filled in by hand as each batch is sent off -->
+		<!-- WAVE RELEASE TALLY: blank A4 sheet, filled in by hand as each wave is sent off -->
 		{#if tab === 'release'}
 		<div class="space-y-5">
 			<div class="flex flex-wrap items-center gap-3 print:hidden">
-				<Button class="h-11 font-bold uppercase" onclick={() => window.print()}>Print batch release tally</Button>
+				<Button class="h-11 font-bold uppercase" onclick={() => window.print()}>Print wave release tally</Button>
 				<label class="flex items-center gap-2 font-bold uppercase">Rows <input type="number" min="1" max="200" bind:value={releaseRows} class="h-11 w-20 border-2 border-border bg-card px-2" /></label>
 				<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (releaseRows = RELEASE_ROWS_A4)}>Fit one page</Button>
 				<p class="text-muted-foreground">A blank sheet to fill in by hand. {RELEASE_ROWS_A4} rows fill one A4 page; more rows continue on the next page. Pick A4 in the print dialog if it is not already selected.</p>
 			</div>
 			<section class="border-2 border-border bg-card p-4 print:border-0 print:p-0">
 				<div class="mb-2 flex items-baseline justify-between gap-4">
-					<h2 class="font-display text-2xl leading-none font-black uppercase">Batch release tally <span class="font-sans text-xs font-bold">&mdash; {data.event.name}</span></h2>
+					<h2 class="font-display text-2xl leading-none font-black uppercase">Wave release tally <span class="font-sans text-xs font-bold">&mdash; {data.event.name}</span></h2>
 					<span class="text-sm font-bold whitespace-nowrap uppercase">Category: <span class="inline-block w-56 border-b-2 border-black align-baseline">&nbsp;</span></span>
 				</div>
 				<table class="w-full table-fixed border-collapse border-2 border-black text-left">
 					<thead>
 						<tr class="border-b-2 border-black bg-black/5 text-xs font-bold uppercase">
-							<th class="w-20 border border-black px-1 py-1">Batch</th><th class="border border-black px-1 py-1">Bibs</th><th class="w-32 border border-black px-1 py-1">Time</th><th class="w-44 border border-black px-1 py-1">Signature</th>
+							<th class="w-20 border border-black px-1 py-1">Wave</th><th class="border border-black px-1 py-1">Bibs</th><th class="w-32 border border-black px-1 py-1">Time</th><th class="w-44 border border-black px-1 py-1">Signature</th>
 						</tr>
 					</thead>
 					<tbody>
