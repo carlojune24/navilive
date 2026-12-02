@@ -171,22 +171,31 @@
 	});
 	// in-page replacement for the browser's confirm(): `run` happens only when the organizer presses the button
 	let ask = $state<{ title: string; text: string; ok: string; run: () => void } | null>(null);
-	// Progress ⋯ menu: take a marshal WAIT off one station (its WAIT tap is voided, so that time counts again)
-	const removeWait = (r: { bib: string; name: string }, s: { id: number; name: string }) =>
-		(ask = {
-			title: `Remove the wait at ${s.name}?`,
-			text: `${r.bib} ${r.name}: the marshal WAIT at ${s.name} is no longer taken off the total time.`,
-			ok: 'Remove wait',
-			run: async () => {
+	// Progress ⋯ menu > Remove wait: one dialog listing every station where the runner has a marshal WAIT (its WAIT tap is voided, so that time counts again)
+	let rmWait = $state<{ bib: string; name: string; list: { id: number; name: string; ms: number }[] } | null>(null);
+	let rmWaitBusy = $state(false);
+	const openRemoveWait = (r: { bib: string; name: string; waits?: (number | null)[] }, course: { id: number; name: string }[]) =>
+		(rmWait = { bib: r.bib, name: r.name, list: course.flatMap((s, i) => (r.waits?.[i] != null ? [{ id: s.id, name: s.name, ms: r.waits[i]! }] : [])) });
+	async function removeWaits(ids: number[]) {
+		if (!rmWait || rmWaitBusy) return;
+		const w = rmWait;
+		rmWaitBusy = true;
+		try {
+			for (const id of ids) {
 				const fd = new FormData();
-				fd.set('bib', r.bib);
-				fd.set('station', String(s.id));
+				fd.set('bib', w.bib);
+				fd.set('station', String(id));
 				const res = deserialize(await (await fetch('?tab=progress&/removeWait', { method: 'POST', body: fd, headers: { 'x-sveltekit-action': 'true' } })).text());
 				if (res.type !== 'success') return void toast.error((res.type === 'failure' && (res.data as { error?: string })?.error) || 'Could not remove the wait.');
-				toast.success(`Wait at ${s.name} removed for ${r.bib}.`);
-				await invalidateAll();
+				w.list = w.list.filter((s) => s.id !== id);
 			}
-		});
+			toast.success(`${ids.length === 1 ? 'Wait' : `${ids.length} waits`} removed for ${w.bib}.`);
+			if (!w.list.length) rmWait = null;
+		} finally {
+			rmWaitBusy = false;
+			await invalidateAll();
+		}
+	}
 	// a single runner's Release is one deliberate click on their row, so it does not ask
 	const setRelease = (scope: 'all' | 'category' | 'batch' | 'runner', id: number, level: string) =>
 		level === 'released' && scope !== 'runner'
@@ -518,6 +527,30 @@
 					{#if Number((pen.kind === 'wait' ? data.participants.find((x) => x.bib === pen?.bib)?.wait_ms : data.participants.find((x) => x.bib === pen?.bib)?.penalty_ms) ?? 0) > 0}<Button variant="outline" class="h-11 border-2 font-bold uppercase" disabled={penBusy} onclick={() => savePenalty(true)}>{pen.kind === 'wait' ? 'Remove wait time' : 'Remove penalty'}</Button>{/if}
 					<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (pen = null)}>Cancel</Button>
 				</div>
+			</div>
+		</Dialog.Content>
+	{/if}
+</Dialog.Root>
+
+<Dialog.Root open={rmWait !== null} onOpenChange={(o) => !o && !rmWaitBusy && (rmWait = null)}>
+	{#if rmWait}
+		<Dialog.Content class="max-h-[90vh] overflow-y-auto border-2 border-border sm:max-w-md">
+			<Dialog.Header>
+				<Dialog.Title class="font-display text-4xl leading-[0.85] font-black uppercase">Remove wait — {rmWait.bib} {rmWait.name}</Dialog.Title>
+				<Dialog.Description>A removed marshal WAIT is no longer taken off the total time. The WAIT tap is voided (still listed on the Reads page, where it can be restored).</Dialog.Description>
+			</Dialog.Header>
+			<ul class="divide-y-2 divide-border/15 border-2 border-border">
+				{#each rmWait.list as s (s.id)}
+					<li class="flex items-center justify-between gap-3 px-3 py-2">
+						<span class="font-bold uppercase">{s.name}</span>
+						<span class="ml-auto font-display text-xl font-black tabular-nums">−{fmt(s.ms)}</span>
+						<Button type="button" variant="outline" disabled={rmWaitBusy} class="h-10 border-2 font-bold text-destructive uppercase" onclick={() => removeWaits([s.id])}>Remove</Button>
+					</li>
+				{/each}
+			</ul>
+			<div class="flex gap-2">
+				{#if rmWait.list.length > 1}<Button type="button" variant="destructive" disabled={rmWaitBusy} class="h-11 font-bold uppercase" onclick={() => removeWaits(rmWait!.list.map((s) => s.id))}>Remove all ({rmWait.list.length})</Button>{/if}
+				<Button type="button" variant="outline" disabled={rmWaitBusy} class="h-11 border-2 font-bold uppercase" onclick={() => (rmWait = null)}>Close</Button>
 			</div>
 		</Dialog.Content>
 	{/if}
@@ -1188,7 +1221,7 @@
 						<span><b>■ Black</b> = station tap or admin entry</span>
 						<span class="text-muted-foreground"><b>{byHand}</b> read{byHand === 1 ? '' : 's'} not from the reader</span>
 					</p>
-					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, ...finishOf(c.course, r), cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i], out: outOf(r, i) }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} onRemoveWait={removeWait} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
+					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, ...finishOf(c.course, r), cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i], out: outOf(r, i) }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} onRemoveWait={(r) => openRemoveWait(r, c.course)} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
 				</section>
 				<!-- print only: the summary that closes the printed sheet -->
 				<section class="hidden space-y-3 border-2 border-black p-4 text-black print:block print:break-inside-avoid">

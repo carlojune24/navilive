@@ -7,7 +7,7 @@
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 
 	// Who has reached which station. `flags` (admin) also shows runners who skipped a station, so a missed read can be fixed.
-	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; onRemoveWait?: (r: ProgressRow, station: CourseStation) => void; still?: boolean };
+	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; onRemoveWait?: (r: ProgressRow) => void; still?: boolean };
 	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, onRemoveWait, still = false }: Props = $props();
 	// r.wait also holds the marshal WAITs (removed per station below); the Wait time dialog edits only the minutes set by hand
 	const handWait = (r: ProgressRow) => Math.max(0, Math.round((r.wait ?? 0) - (r.waits ?? []).reduce<number>((a, w) => a + (w ?? 0), 0)));
@@ -115,11 +115,18 @@
 {/if}
 								{:else}
 								<span>{v ?? '—'}</span>
+								<!-- live board: check in (station read) and check out (marshal OUT tap) at each checkpoint -->
+								{#if course[i].kind === 'checkpoint' && r.at[i] !== null}
+								<span class="grid grid-cols-[auto_auto] justify-start gap-x-2 font-sans {big ? 'text-base' : 'text-xs'} font-normal text-muted-foreground">
+									<span>{compact ? 'In' : 'Check in'}</span><span>{clock(r.at[i]!)}</span>
+									<span>{compact ? 'Out' : 'Check out'}</span><span>{r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</span>
+								</span>
+								{/if}
 								{/if}
 								{#if !compact && !flags}
 								<!-- the read time as the station recorded it; the first line is the race time since the start -->
 								{#if flags && (r.src[i] || r.by[i])}<span class="block font-sans text-xs normal-case" title="How this read got in, and who tagged it">{#if r.src[i]}<b class={r.src[i] === 'rfid' ? 'font-bold text-muted-foreground' : 'border-2 border-border bg-accent px-1 font-bold'}>{sourceLabel(r.src[i])}</b>{/if}{#if r.by[i] && !['MANUAL', 'MANUAL-CENTRAL', 'Override'].includes(r.by[i]!)}<span class="ml-1 text-muted-foreground">{r.by[i]}</span>{/if}</span>{/if}
-								{#if v !== null && r.at[i] !== null && course[i].kind !== 'finish' && (!isStart(i) ? r.start !== null : r.at[i] !== r.start)}<span class="block font-sans {big ? 'text-base' : 'text-xs'} font-normal text-muted-foreground">{isStart(i) ? 'read ' : ''}{clock(r.at[i]!)}</span>{/if}
+								{#if v !== null && r.at[i] !== null && isStart(i) && r.at[i] !== r.start}<span class="block font-sans {big ? 'text-base' : 'text-xs'} font-normal text-muted-foreground">{isStart(i) ? 'read ' : ''}{clock(r.at[i]!)}</span>{/if}
 								{#if flags && r.dwell?.[i] != null}<span class="block font-sans text-xs font-bold normal-case" title="From the marshal's IN tap to the OUT tap">+{fmt(r.dwell[i]!)} at {course[i].name}</span>{/if}
 								{#if flags && r.waits?.[i] != null}<span class="block font-sans text-xs font-bold normal-case" title="Marshal WAIT: taken off the total time">wait {fmt(r.waits[i]!)}</span>{/if}
 								{/if}
@@ -146,7 +153,7 @@
 									<DropdownMenu.Content align="end" sideOffset={4} class="z-50 min-w-52 border-2 border-border bg-popover p-1 text-popover-foreground shadow-lg">
 										{#if onPenalty}<DropdownMenu.Item onSelect={() => onPenalty(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{r.penalty ? `Penalty (+${fmt(r.penalty)})` : 'Add penalty'}</DropdownMenu.Item>{/if}
 										{#if onWait}<DropdownMenu.Item onSelect={() => onWait(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{handWait(r) ? `Wait time (−${fmt(handWait(r))})` : 'Add wait time'}</DropdownMenu.Item>{/if}
-										{#if onRemoveWait}{#each course as s, i (s.id)}{#if r.waits?.[i] != null}<DropdownMenu.Item onSelect={() => onRemoveWait(r, s)} class="cursor-pointer px-3 py-2 font-bold text-destructive uppercase data-highlighted:bg-accent">Remove wait at {s.name} (−{fmt(r.waits[i]!)})</DropdownMenu.Item>{/if}{/each}{/if}
+										{#if onRemoveWait && r.waits?.some((w) => w != null)}<DropdownMenu.Item onSelect={() => onRemoveWait(r)} class="cursor-pointer px-3 py-2 font-bold text-destructive uppercase data-highlighted:bg-accent">Remove wait…</DropdownMenu.Item>{/if}
 										{#if onOverride}<DropdownMenu.Item onSelect={() => onOverride(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{overridden?.(r.bib) ? 'Override ✓' : 'Override time'}</DropdownMenu.Item>{/if}
 									</DropdownMenu.Content>
 								</DropdownMenu.Portal>
@@ -160,7 +167,7 @@
 		</tbody>
 	</table>
 </div>
-<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : compact ? `Point at a time to see when the station read the tag (the station's own clock)${flags ? ', how it got in and any marshal notes. Dotted underline = not from the reader' : ''}.` : "Small times under each result are the time of day the station read the tag (the station's own clock, not the server's)."}</p>
+<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : "Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap."}</p>
 {#if pages > 1}
 	<div class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-border/15 px-4 py-2 font-bold uppercase">
 		<span>{at * pageSize + 1}–{Math.min(rows.length, (at + 1) * pageSize)} of {rows.length}</span>
