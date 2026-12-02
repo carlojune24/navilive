@@ -40,7 +40,7 @@
 		<!-- two columns: check in and check out stay on the checkpoint's line, joined (the AM/PM only after the check out) -->
 		<div class="grid min-h-0 flex-1 {groups.length > 1 ? 'two grid-cols-2 gap-x-[4vw]' : ''}">
 			{#each groups as g, gi (gi)}
-				<div class="flex min-h-0 flex-col">
+				<div class="grp flex min-h-0 flex-col">
 					{#if fill}
 						<p class="cols font-bold text-muted-foreground uppercase" aria-hidden="true"><span></span><span></span><span class="text-right">Check in</span><span class="text-right">{groups.length > 1 ? 'Check in – out' : 'Check out'}</span></p>
 					{/if}
@@ -178,5 +178,42 @@
 	}
 	.fill .summary {
 		align-items: end;
+	}
+	/* the TV: one grid per column of checkpoints, shared by the heading and every row (subgrid), so each column is as
+	   wide as its widest time, the rows line up, and there is clear space between check in and check out */
+	.fill .grp {
+		display: grid;
+		grid-template-columns: auto minmax(0, 1fr) auto auto;
+		grid-template-rows: auto 1fr;
+	}
+	.fill .grp > .cols,
+	.fill .grp > .list,
+	.fill .grp .row {
+		grid-column: 1 / -1;
+		display: grid;
+		grid-template-columns: subgrid;
+	}
+	/* rows spread evenly from the heading to the start/finish strip: no empty bands above and below, room between rows */
+	.fill .grp > .list {
+		align-content: space-evenly;
+	}
+	.fill .grp,
+	.fill .grp .list,
+	.fill .grp .cols,
+	.fill .grp .row {
+		column-gap: 5vw;
+	}
+	/* the wide gap is for the times: keep the ✓ next to its checkpoint name */
+	.fill .grp .row .mark {
+		margin-right: calc(0.4em - 5vw);
+	}
+	.fill .two .grp .row .mark {
+		margin-right: calc(0.4em - 2.5vw);
+	}
+	.fill .two .grp,
+	.fill .two .grp .list,
+	.fill .two .grp .cols,
+	.fill .two .grp .row {
+		column-gap: 2.5vw;
 	}
 </style>
