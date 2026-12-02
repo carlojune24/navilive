@@ -28,8 +28,8 @@
 	const groups = $derived(fill && cps.length > 5 ? [cps.slice(0, Math.ceil(cps.length / 2)), cps.slice(Math.ceil(cps.length / 2))] : [cps]);
 </script>
 
-<div class="splits chakra flex flex-col {fill ? 'fill h-full w-full p-[3vw] text-white' : 'gap-1 border-2 border-border bg-card p-3'}" style="--n:{Math.max(groups[0].length, 1)}; --w:{groups.length > 1 ? '2.6vw' : '4.2vw'}">
-	<header class="flex items-end justify-between gap-4 {fill ? 'border-b-4 border-white/30 pb-[1.5vh]' : 'border-b-2 border-border/15 pb-1'}">
+<div class="splits chakra flex flex-col {fill ? 'fill h-full w-full p-[3vw] text-foreground' : 'gap-1 border-2 border-border bg-card p-3'}" style="--n:{Math.max(groups[0].length, 1)}; --w:{groups.length > 1 ? '2.6vw' : '4.2vw'}">
+	<header class="flex items-end justify-between gap-4 {fill ? 'border-b-4 border-primary pb-[1.5vh]' : 'border-b-2 border-border/15 pb-1'}">
 		<div class="min-w-0">
 			<p class="head font-display truncate leading-none font-black uppercase">{name}</p>
 			<p class="sub font-bold uppercase opacity-70">#{bib} · {category} · {finished ? 'Finished' : start !== null ? 'On course' : 'Not started'}{cps.length ? ` · ${done}/${cps.length} checkpoints` : ''}</p>
@@ -42,12 +42,12 @@
 			{#each groups as g, gi (gi)}
 				<div class="flex min-h-0 flex-col">
 					{#if fill}
-						<p class="cols font-bold uppercase opacity-60" aria-hidden="true"><span></span><span>{groups.length > 1 ? 'Checkpoint · time of day' : ''}</span><span class="text-right">{groups.length > 1 ? '' : 'Time of day'}</span><span class="text-right">Race time</span></p>
+						<p class="cols font-bold text-muted-foreground uppercase" aria-hidden="true"><span></span><span>{groups.length > 1 ? 'Checkpoint · time of day' : ''}</span><span class="text-right">{groups.length > 1 ? '' : 'Time of day'}</span><span class="text-right">Race time</span></p>
 					{/if}
 					<ol class="list flex min-h-0 flex-1 flex-col {fill ? (groups.length > 1 ? 'justify-start pt-[1vh]' : 'justify-center pt-[1vh]') : 'gap-0.5 pt-1'}">
 						{#each g as s (s.id)}
 							<li class="row font-display {s.at !== null ? '' : 'opacity-40'}">
-								<span class="mark" aria-hidden="true">{s.at !== null ? '✓' : '–'}</span>
+								<span class="mark {s.at !== null ? 'text-primary' : ''}" aria-hidden="true">{s.at !== null ? '✓' : '–'}</span>
 								<span class="name truncate">{s.name}</span>
 								<span class="clock">{s.at !== null ? phTime(s.at) : ''}</span>
 								<span>{s.split !== null ? fmt(s.split) : s.missed ? 'missed' : ''}</span>
@@ -60,7 +60,7 @@
 	{/if}
 
 	<!-- start, finish and total: the finish and total wait for the finish time (and its release) -->
-	<dl class="summary grid grid-cols-3 {fill ? 'mt-[2vh] gap-[2vw] border-t-4 border-white/30 pt-[2vh]' : 'mt-1 gap-2 border-t-2 border-border/15 pt-1'}">
+	<dl class="summary grid grid-cols-3 {fill ? 'mt-[2vh] gap-[2vw] rounded-[1.5rem] border border-foreground/20 bg-card px-[2vw] py-[2vh]' : 'mt-1 gap-2 border-t-2 border-border/15 pt-1'}">
 		<div class={start !== null ? '' : 'opacity-40'}>
 			<dt class="label font-bold uppercase opacity-70">Start</dt>
 			<dd class="value font-display font-black tabular-nums">{start !== null ? phTime(start) : '—'}</dd>
@@ -71,7 +71,7 @@
 		</div>
 		<div class="text-right {finished ? '' : 'opacity-40'}">
 			<dt class="label font-bold uppercase opacity-70">Total</dt>
-			<dd class="value total font-display font-black tabular-nums">{finished ? fmt(total!) : '—'}</dd>
+			<dd class="value total font-display font-black tabular-nums {fill && finished ? 'text-primary' : ''}">{finished ? fmt(total!) : '—'}</dd>
 		</div>
 	</dl>
 </div>

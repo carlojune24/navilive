@@ -4,6 +4,7 @@
 	import CheckpointSplits from '$lib/components/CheckpointSplits.svelte';
 	import { page } from '$app/state';
 	import type { ProgressRow } from '$lib/progress';
+	import { fly } from 'svelte/transition';
 
 	let { data } = $props();
 
@@ -42,18 +43,22 @@
 <svelte:head><title>{data.results.event} · Checkpoints display</title></svelte:head>
 
 <!-- the whole screen is the button: a click (or Enter) toggles fullscreen, which browsers only allow after a click -->
-<button type="button" onclick={toggle} class="flex h-screen w-screen cursor-none items-stretch bg-[#14052b] text-left" aria-label={full ? 'Leave fullscreen' : 'Go fullscreen'}>
+<button type="button" onclick={toggle} class="theme-{data.theme} flex h-screen w-screen cursor-none items-stretch bg-background text-left" aria-label={full ? 'Leave fullscreen' : 'Go fullscreen'}>
 	{#if demo}
 		<CheckpointSplits course={demo.course} row={demo.row} name="Demo Runner" bib="D1" category="Demo" total={demo.total} fill />
 	{:else if row && cat}
-		<CheckpointSplits course={cat.course} {row} name={data.display!.name || row.name || 'Bib ' + row.bib} bib={row.bib} category={cat.name} {total} fill />
+		{#key row.bib}
+			<div class="flex h-full w-full" in:fly={{ y: 60, duration: matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 800 }}>
+				<CheckpointSplits course={cat.course} {row} name={data.display!.hideName ? 'Bib ' + row.bib : data.display!.name || row.name || 'Bib ' + row.bib} bib={row.bib} category={cat.name} {total} fill />
+			</div>
+		{/key}
 	{/if}
 </button>
 {#if !full}<p class="pointer-events-none fixed bottom-2 left-1/2 -translate-x-1/2 text-sm text-white/50">Click anywhere for fullscreen</p>{/if}
 
 <style>
 	:global(body) {
-		background: #14052b;
+		background: var(--background);
 		overflow: hidden;
 	}
 </style>
