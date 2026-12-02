@@ -22,7 +22,7 @@
 		const course = [{ id: 0, name: 'Start', kind: 'start' }, ...Array.from({ length: n }, (_, i) => ({ id: i + 1, name: `Checkpoint ${i + 1}`, kind: 'checkpoint' })), { id: n + 1, name: 'Finish', kind: 'finish' }];
 		const reached = finished ? n : Math.ceil(n * 0.7); // on course: the rest are still to come
 		const at = course.map((s, i) => (s.kind === 'start' ? start : s.kind === 'finish' ? (finished ? start + (n + 1) * 7 * 60_000 : null) : i <= reached ? start + i * 7 * 60_000 + i * 13_000 : null));
-		const row = { bib: 'D1', name: 'Demo Runner', state: 'on-course', rank: null, time: null, start, at, by: at.map(() => null), src: at.map(() => null), last: null, missed: [] } as ProgressRow;
+		const row = { bib: 'D1', name: 'Demo Runner', state: 'on-course', rank: null, time: null, start, at, by: at.map(() => null), src: at.map(() => null), last: null, missed: [], dwell: course.map((c, i) => (c.kind === 'checkpoint' && at[i] !== null ? 90_000 : null)) } as ProgressRow; // 1:30 at each checkpoint, so Check out shows
 		return { course, row, total: finished ? (n + 1) * 7 * 60_000 : null };
 	}
 
