@@ -1168,26 +1168,6 @@
 							<Button type="button" variant="outline" size="sm" class="text-foreground" onclick={() => copy('batches', stBatches.map((b) => `WAVE ${b.name} ${stShown.name.slice(0, 3).toUpperCase()}\n${data.participants.filter((p) => p.batch_id === b.id).map((p) => p.bib).join('\n')}`).join('\n\n'))}>{copied === 'batches' ? 'Copied' : 'Copy waves as text'}</Button>
 						{/if}
 					</div>
-					{#if stBatches.length}
-						<div class="flex flex-wrap gap-2 border-b-2 border-border/15 p-3" role="tablist" aria-label="Wave">
-							{#each stBatches as b (b.id)}
-								<!-- a card per wave: its bibs show under the name, so a runner's batch is found at a glance -->
-								<button type="button" role="tab" aria-selected={b.id === stBatchShown?.id} onclick={() => (stBatch = b.id)} class="flex w-56 flex-col gap-1 border-2 border-border p-3 text-left {b.id === stBatchShown?.id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">
-									<span class="flex items-baseline justify-between gap-2">
-										<span class="font-display text-2xl leading-none font-black uppercase">Wave {b.name} <span class="text-lg">({b.n})</span></span>
-										<span class="text-xs font-bold uppercase">{b.gun_ms ? '● Started' : 'Queued'}</span>
-									</span>
-									{#each data.participants.filter((p) => p.batch_id === b.id) as p (p.id)}
-											<span class="border-t border-current/20 pt-1 leading-tight first:border-t-0 first:pt-0">
-												<span class="flex items-baseline gap-2"><span class="text-base font-bold">{p.bib}</span><span class="min-w-0 text-sm font-bold break-words">{p.name}</span></span>
-											</span>
-										{:else}
-											<span class="text-base font-bold">No runners</span>
-										{/each}
-								</button>
-							{/each}
-						</div>
-					{/if}
 					{#each stBatchShown ? [stBatchShown] : [] as b (b.id)}
 						{@const members = data.participants.filter((p) => p.batch_id === b.id)}
 						{@const st = countStates(members.map((p) => p.bib))}
@@ -1243,6 +1223,26 @@
 					{:else}
 						<p class="p-4 text-muted-foreground">No waves yet. Tick runners above and create one.</p>
 					{/each}
+					{#if stBatches.length}
+						<div class="flex flex-wrap gap-2 border-t-2 border-border/15 p-3" role="tablist" aria-label="Wave">
+							{#each stBatches as b (b.id)}
+								<!-- a card per wave: its bibs show under the name, so a runner's batch is found at a glance -->
+								<button type="button" role="tab" aria-selected={b.id === stBatchShown?.id} onclick={() => (stBatch = b.id)} class="flex w-56 flex-col gap-1 border-2 border-border p-3 text-left {b.id === stBatchShown?.id ? 'bg-primary text-primary-foreground' : 'bg-card hover:bg-accent'}">
+									<span class="flex items-baseline justify-between gap-2">
+										<span class="font-display text-2xl leading-none font-black uppercase">Wave {b.name} <span class="text-lg">({b.n})</span></span>
+										<span class="text-xs font-bold uppercase">{b.gun_ms ? '● Started' : 'Queued'}</span>
+									</span>
+									{#each data.participants.filter((p) => p.batch_id === b.id) as p (p.id)}
+											<span class="border-t border-current/20 pt-1 leading-tight first:border-t-0 first:pt-0">
+												<span class="flex items-baseline gap-2"><span class="text-base font-bold">{p.bib}</span><span class="min-w-0 text-sm font-bold break-words">{p.name}</span></span>
+											</span>
+										{:else}
+											<span class="text-base font-bold">No runners</span>
+										{/each}
+								</button>
+							{/each}
+						</div>
+					{/if}
 				</section>
 			{/if}
 		</div>

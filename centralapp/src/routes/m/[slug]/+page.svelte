@@ -49,11 +49,11 @@
 	let queue = $state<Queued[]>([]); // taps the server has not confirmed yet
 	let mine = $state<Record<string, Queued>>({}); // what this device tagged, for instant feedback and undo
 	let online = $state(true);
-	// the bottom bar: who is on the way, who is at the station now, who is done here, everyone
+	// the bottom bar: who is on the way (IN), who is at the station now (OUT), who is done here, everyone
 	type View = 'incoming' | 'here' | 'done' | 'all';
 	const TABS: { id: View; label: string; icon: string; hint: string; empty: string }[] = [
-		{ id: 'incoming', label: 'Incoming', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. Runners appear when the gun fires (first station) or the station before taps them OUT.' },
-		{ id: 'here', label: 'Here', icon: '●', hint: 'Tap a runner when they LEAVE → OUT', empty: 'Nobody is IN here.' },
+		{ id: 'incoming', label: 'IN', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. Runners appear when the gun fires (first station) or the station before taps them OUT.' },
+		{ id: 'here', label: 'OUT', icon: '●', hint: 'Tap a runner when they LEAVE → OUT', empty: 'Nobody is IN here.' },
 		{ id: 'done', label: 'Done', icon: '✓', hint: 'Checked out. Tap Undo if it was a mistake.', empty: 'Nobody is done here yet.' },
 		{ id: 'all', label: 'All', icon: '≡', hint: 'Every runner. Tap to tag IN, tap again for OUT.', empty: 'No runners.' }
 	];
