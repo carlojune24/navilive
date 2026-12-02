@@ -49,7 +49,7 @@
 	const shown = $derived(runner && runner.catId === catId ? runner : null);
 	// the name on the picture: the team or runner name, unless the operator typed another one
 	let nameOverride = $state('');
-	let hideName = $state(true); // time only on the picture (the default); stays as set for the next runner
+	let hideName = $state(data.display?.hideName ?? true); // starts as the display screen has it (time only by default); stays as set for the next runner
 	const texts = $derived<Record<Item, string>>({
 		time: shown ? (shown.time !== null ? fmt(shown.time) : '') : editing ? '1:23:45' : '',
 		name: shown ? (hideName ? '' : nameOverride.trim() || shown.name || 'Bib ' + shown.bib) : editing ? 'Team or runner name' : ''
@@ -67,6 +67,8 @@
 	const onDisplay = $derived(data.display ? finishers.find((r) => r.bib === data.display!.bib && r.catId === data.display!.catId) : undefined);
 	const displayName = $derived(data.display?.name || (onDisplay ? onDisplay.name || 'Bib ' + onDisplay.bib : ''));
 	const displayUrl = $derived(`${page.url.origin}/e/${data.slug}/wall/display`);
+	const checkpointsUrl = $derived(`${page.url.origin}/e/${data.slug}/wall/checkpoints`);
+	const cycleUrl = $derived(`${displayUrl}?cycle`);
 	let copied = $state('');
 	async function copyUrl(url: string) {
 		try {
@@ -164,7 +166,7 @@
 					Name to show <span class="font-normal normal-case text-muted-foreground">(optional)</span>
 					<input bind:value={nameOverride} maxlength="80" placeholder={runner.name || 'Bib ' + runner.bib} autocomplete="off" disabled={hideName} class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 text-xl font-normal normal-case disabled:opacity-40" />
 				</label>
-				<label class="flex items-center gap-3 font-bold uppercase"><input type="checkbox" bind:checked={hideName} class="size-6" /> Hide name (time only)</label>
+				<label class="flex items-center gap-3 font-bold uppercase"><input type="checkbox" bind:checked={hideName} onchange={() => data.admin && shown && onDisplay?.bib === shown.bib && onDisplay.catId === shown.catId && publish()} class="size-6" /> Hide name (time only)</label>
 				{#if data.admin}
 					<button type="button" disabled={busy || !shown} onclick={publish} class="{btn} h-16 bg-primary text-2xl text-primary-foreground">Publish to display</button>
 				{/if}
@@ -175,6 +177,12 @@
 				<p class="text-sm font-bold uppercase">Finish time (picture)</p>
 				<a href={displayUrl} target="_blank" rel="noopener" class="font-bold break-all underline">{displayUrl}</a>
 				<button type="button" onclick={() => copyUrl(displayUrl)} class="{btn} bg-card hover:bg-accent">{copied === displayUrl ? 'Copied ✓' : 'Copy address'}</button>
+				<p class="text-sm font-bold uppercase">Checkpoints done <span class="font-normal normal-case text-muted-foreground">(second TV)</span></p>
+				<a href={checkpointsUrl} target="_blank" rel="noopener" class="font-bold break-all underline">{checkpointsUrl}</a>
+				<button type="button" onclick={() => copyUrl(checkpointsUrl)} class="{btn} bg-card hover:bg-accent">{copied === checkpointsUrl ? 'Copied ✓' : 'Copy address'}</button>
+				<p class="text-sm font-bold uppercase">One TV only <span class="font-normal normal-case text-muted-foreground">(finish time and checkpoints take turns, every 15 s)</span></p>
+				<a href={cycleUrl} target="_blank" rel="noopener" class="font-bold break-all underline">{cycleUrl}</a>
+				<button type="button" onclick={() => copyUrl(cycleUrl)} class="{btn} bg-card hover:bg-accent">{copied === cycleUrl ? 'Copied ✓' : 'Copy address'}</button>
 				{#if data.display}
 					<p class="text-sm"><b class="uppercase">Showing:</b> {onDisplay ? `${data.display.hideName ? 'Time only' : displayName} · #${onDisplay.bib}` : `Bib ${data.display.bib}`}</p>
 					{#if data.admin}<button type="button" disabled={busy} onclick={() => act('show', { bib: '' }, 'Display screen cleared.')} class="{btn} bg-card hover:bg-accent">Clear display</button>{/if}
