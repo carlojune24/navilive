@@ -9,7 +9,8 @@
 	// Who has reached which station. `flags` (admin) also shows runners who skipped a station, so a missed read can be fixed.
 	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; onRemoveWait?: (r: ProgressRow, station: CourseStation) => void; still?: boolean };
 	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, onRemoveWait, still = false }: Props = $props();
-	const mins = (ms: number) => `${Math.round((ms / 60000) * 100) / 100} min`;
+	// r.wait also holds the marshal WAITs (removed per station below); the Wait time dialog edits only the minutes set by hand
+	const handWait = (r: ProgressRow) => Math.max(0, Math.round((r.wait ?? 0) - (r.waits ?? []).reduce<number>((a, w) => a + (w ?? 0), 0)));
 	const showDivision = $derived(rows.some((r) => r.division)); // pageSize 0 = show every row
 
 	// when a new finish changes the places, rows slide to their new spot; people who ask for less motion get none
@@ -55,7 +56,7 @@
 	const pinRank = $derived(`sticky left-0 z-10 w-20 min-w-20 ${big ? 'md:w-28 md:min-w-28' : ''}`);
 	const pinRunner = $derived(`sticky left-20 z-10 min-w-48 shadow-[2px_0_0_var(--border)] ${big ? 'md:left-28 md:min-w-72' : ''}`);
 	// admin: the time's colour says how it got in (legend on the Progress page)
-	const srcColor = (s: string | null) => (s === 'override' ? 'text-red-600 dark:text-red-400' : s === 'marshal' ? 'text-blue-600 dark:text-blue-400' : s === 'rfid' ? 'text-green-700 dark:text-green-400' : '');
+	const srcColor = (s: string | null) => (s === 'override' || s === 'admin_manual' ? 'text-red-600 dark:text-red-400' : s === 'marshal' ? 'text-blue-600 dark:text-blue-400' : s === 'rfid' ? 'text-green-700 dark:text-green-400' : '');
 	// admin: Total time, Live board and the ⋯ menu stay pinned on the right, so only the stations scroll (rem offsets match the w-* widths)
 	const menu = $derived(!!(onPenalty || onWait || onOverride));
 	const pinR = (right: number) => (flags ? `position:sticky;right:${right}rem` : '');
@@ -134,7 +135,7 @@
 								</span>
 							</td>
 					{:else}
-						<td class="px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black">{r.time !== null ? fmt(r.time) : '—'}{#if r.penalty && r.time !== null}<span class="block font-sans text-xs font-bold text-destructive normal-case" title="Included in the total time">+{mins(r.penalty)} penalty</span>{/if}{#if r.wait && r.time !== null}<span class="block font-sans text-xs font-bold text-start normal-case" title="Already taken off the total time">−{mins(r.wait)} wait</span>{/if}</td>
+						<td class="px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black">{r.time !== null ? fmt(r.time) : '—'}{#if r.penalty && r.time !== null}<span class="block font-sans text-xs font-bold text-destructive normal-case" title="Included in the total time">+{fmt(r.penalty)} penalty</span>{/if}{#if r.wait && r.time !== null}<span class="block font-sans text-xs font-bold text-start normal-case" title="Already taken off the total time">−{fmt(r.wait)} wait</span>{/if}</td>
 					{/if}
 					{#if release}<td class="print:hidden z-10 bg-card px-3 py-1 whitespace-nowrap {text}" style={pinR(rLive)}>{@render release(r)}</td>{/if}
 					{#if menu}
@@ -143,9 +144,9 @@
 								<DropdownMenu.Trigger class="grid size-10 place-items-center border-2 border-transparent hover:border-border" aria-label="Actions for {r.bib} {r.name}"><Ellipsis class="size-5" /></DropdownMenu.Trigger>
 								<DropdownMenu.Portal>
 									<DropdownMenu.Content align="end" sideOffset={4} class="z-50 min-w-52 border-2 border-border bg-popover p-1 text-popover-foreground shadow-lg">
-										{#if onPenalty}<DropdownMenu.Item onSelect={() => onPenalty(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{r.penalty ? `Penalty (+${mins(r.penalty)})` : 'Add penalty'}</DropdownMenu.Item>{/if}
-										{#if onWait}<DropdownMenu.Item onSelect={() => onWait(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{r.wait ? `Wait time (−${mins(r.wait)})` : 'Add wait time'}</DropdownMenu.Item>{/if}
-										{#if onRemoveWait}{#each course as s, i (s.id)}{#if r.waits?.[i] != null}<DropdownMenu.Item onSelect={() => onRemoveWait(r, s)} class="cursor-pointer px-3 py-2 font-bold text-destructive uppercase data-highlighted:bg-accent">Remove wait at {s.name} (−{mins(r.waits[i]!)})</DropdownMenu.Item>{/if}{/each}{/if}
+										{#if onPenalty}<DropdownMenu.Item onSelect={() => onPenalty(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{r.penalty ? `Penalty (+${fmt(r.penalty)})` : 'Add penalty'}</DropdownMenu.Item>{/if}
+										{#if onWait}<DropdownMenu.Item onSelect={() => onWait(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{handWait(r) ? `Wait time (−${fmt(handWait(r))})` : 'Add wait time'}</DropdownMenu.Item>{/if}
+										{#if onRemoveWait}{#each course as s, i (s.id)}{#if r.waits?.[i] != null}<DropdownMenu.Item onSelect={() => onRemoveWait(r, s)} class="cursor-pointer px-3 py-2 font-bold text-destructive uppercase data-highlighted:bg-accent">Remove wait at {s.name} (−{fmt(r.waits[i]!)})</DropdownMenu.Item>{/if}{/each}{/if}
 										{#if onOverride}<DropdownMenu.Item onSelect={() => onOverride(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{overridden?.(r.bib) ? 'Override ✓' : 'Override time'}</DropdownMenu.Item>{/if}
 									</DropdownMenu.Content>
 								</DropdownMenu.Portal>

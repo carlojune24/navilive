@@ -36,13 +36,19 @@
 	const titles: Record<string, string> = { participants: 'Participants', categories: 'Categories', starts: 'Starts', stations: 'Stations', route: 'Route & map', progress: 'Progress', results: 'Results', awards: 'Awards', reads: 'Reads', tally: 'Tally sheets', bibs: 'Bib list', marshal: 'Marshal tap list', release: 'Batch release tally', count: 'Headcount', data: 'Station data', connect: 'Connect stations', ready: 'Race-day check', sweep: 'Still on course' };
 	// Progress page: the finish/checkpoint time override panel for one runner
 	// station 0 = the finish; else a checkpoint id from cps (Progress page only)
-	let ovr = $state<{ bib: string; name: string; at: string; day: string; start: number | null; station: number; finishAt: number | null; cps: { id: number; name: string; at: number | null }[] } | null>(null);
+	let ovr = $state<{ bib: string; name: string; at: string; day: string; start: number | null; station: number; dir: 'in' | 'out'; finishAt: number | null; finishId: number | null; finishOut: number | null; cps: { id: number; name: string; at: number | null; out: number | null }[] } | null>(null);
 	let ovrBy = $state(typeof localStorage === 'undefined' ? '' : (localStorage.getItem('nv.admin.name') ?? ''));
 	let ovrReason = $state('');
 	let ovrFile = $state<File | null>(null);
 	let ovrErr = $state('');
 	let ovrBusy = $state(false);
 	const overrideOf = (bib: string) => data.overrides.find((o) => o.bib === bib);
+	// the current check-out (marshal OUT) time at course station i, and the finish station's id + OUT, for the override dialog
+	const outOf = (r: { at: (number | null)[]; dwell?: (number | null | undefined)[] }, i: number) => (r.at[i] != null && r.dwell?.[i] != null ? r.at[i]! + r.dwell[i]! : null);
+	const finishOf = (course: { id: number; kind: string }[], r: { at: (number | null)[]; dwell?: (number | null | undefined)[] }) => {
+		const i = course.findIndex((s) => s.kind === 'finish');
+		return { finishId: i < 0 ? null : course[i].id, finishOut: i < 0 ? null : outOf(r, i) };
+	};
 	// Progress page: the time penalty (added) or wait time (taken off) for one runner or team; one dialog for both
 	let pen = $state<{ kind: 'penalty' | 'wait'; bib: string; name: string; minutes: string; note: string } | null>(null);
 	let penErr = $state('');
@@ -74,17 +80,19 @@
 	}
 	// the runner's start (gun or own), so a finish after midnight lands on the right day
 	const startOfBib = (bib: string) => data.progressData.flatMap((c) => c.progress).find((r) => r.bib === bib)?.start ?? null;
-	function openOverride(r: { bib: string; name: string; finishAt: number | null; cps?: { id: number; name: string; at: number | null }[] }) {
-		ovr = { bib: r.bib, name: r.name, day: '', at: '', start: startOfBib(r.bib), station: 0, finishAt: r.finishAt, cps: r.cps ?? [] };
+	function openOverride(r: { bib: string; name: string; finishAt: number | null; finishId?: number | null; finishOut?: number | null; cps?: { id: number; name: string; at: number | null; out: number | null }[] }) {
+		ovr = { bib: r.bib, name: r.name, day: '', at: '', start: startOfBib(r.bib), station: 0, dir: 'in', finishAt: r.finishAt, finishId: r.finishId ?? null, finishOut: r.finishOut ?? null, cps: r.cps ?? [] };
 		pickOvrStation(0);
 		ovrReason = '';
 		ovrFile = null;
 		ovrErr = '';
 	}
 	// fill the date/time fields from the picked station's current time
-	function pickOvrStation(id: number) {
+	function pickOvrStation(id: number, dir = ovr?.dir ?? 'in') {
 		if (!ovr) return;
-		const cur = id ? (ovr.cps.find((c) => c.id === id)?.at ?? null) : ovr.finishAt;
+		const cp = ovr.cps.find((c) => c.id === id);
+		const cur = dir === 'out' ? (id ? (cp?.out ?? null) : ovr.finishOut) : id ? (cp?.at ?? null) : ovr.finishAt;
+		ovr.dir = dir;
 		// the day: the current time there, else the start day, else today; the date field shows it and can be changed
 		const ref = cur ?? ovr.start ?? Date.now();
 		const local = new Date(ref - new Date(ref).getTimezoneOffset() * 60000).toISOString();
@@ -108,8 +116,10 @@
 			fd.set('reason', ovrReason);
 			fd.set('by', ovrBy);
 			if (ovrFile) fd.set('photo', await shrinkImage(ovrFile), 'proof.jpg');
-			if (ovr.station) fd.set('station', String(ovr.station));
-			const r = await fetch(ovr.station ? '?tab=progress&/setCheckpointTime' : '?tab=results&/setFinishOverride', { method: 'POST', body: fd, headers: { 'x-sveltekit-action': 'true' } });
+			const station = ovr.station || (ovr.dir === 'out' ? ovr.finishId : 0);
+			if (station) fd.set('station', String(station));
+			fd.set('dir', ovr.dir);
+			const r = await fetch(station ? '?tab=progress&/setCheckpointTime' : '?tab=results&/setFinishOverride', { method: 'POST', body: fd, headers: { 'x-sveltekit-action': 'true' } });
 			const res = deserialize(await r.text());
 			if (res.type !== 'success') return (ovrErr = (res.type === 'failure' && (res.data as { error?: string })?.error) || 'Could not save the override.');
 			try { localStorage.setItem('nv.admin.name', ovrBy.trim()); } catch { /* private mode */ }
@@ -477,13 +487,14 @@
 		{@const own = runnerLevel(p)}
 		{@const b = data.batches.find((x) => x.id === p.batch_id)}
 		{@const group = (b ? batchLevel(b) : null) ?? catLevel(p.category_id)}
-		{#if own === 'released'}
-			<span class="font-bold text-start uppercase">Released ✓</span>
-			<button type="button" class="ml-2 underline" onclick={() => setRelease('runner', p.id, 'inherit')} title="Back to what their {b ? 'batch' : 'category'} shows">Undo</button>
-		{:else if group === 'released'}
-			<span class="text-muted-foreground uppercase">Released ({b ? 'batch' : 'category'})</span>
-		{:else if r.state === 'finished'}
-			<button type="button" class="h-9 border-2 border-border bg-card px-3 font-bold uppercase hover:bg-accent" onclick={() => setRelease('runner', p.id, 'released')}>Release</button>
+		{@const on = own === 'released' || group === 'released'}
+		{#if on || r.state === 'finished'}
+			<!-- ON = this result shows on the live board; a released batch/category turns it on for all its runners (greyed, set there) -->
+			{@const byGroup = own !== 'released' && group === 'released'}
+			<button type="button" role="switch" aria-checked={on} disabled={byGroup} onclick={() => setRelease('runner', p.id, on ? 'inherit' : 'released')} title={byGroup ? `Released for the whole ${b ? 'batch' : 'category'}` : on ? 'Shown on the live board: click to hold it back' : 'Held back: click to show it on the live board'} class="inline-flex items-center gap-2 font-bold uppercase disabled:cursor-not-allowed disabled:opacity-50">
+				<span class="relative h-6 w-11 shrink-0 border-2 border-border transition-colors {on ? 'bg-primary' : 'bg-muted'}"><span class="absolute top-0.5 size-4 bg-background transition-all {on ? 'left-5' : 'left-0.5'}"></span></span>
+				<span class={on ? 'text-start' : 'text-muted-foreground'}>{on ? 'On' : 'Off'}{#if byGroup} <span class="font-normal normal-case">({b ? 'batch' : 'category'})</span>{/if}</span>
+			</button>
 		{:else}
 			<span class="text-muted-foreground">—</span>
 		{/if}
@@ -517,8 +528,8 @@
 	<Dialog.Content class="max-h-[90vh] overflow-y-auto border-2 border-border sm:max-w-md">
 				<div class="space-y-3">
 					<Dialog.Header>
-						<Dialog.Title class="font-display text-4xl leading-[0.85] font-black uppercase">Override {ovr.station ? ovr.cps.find((c) => c.id === ovr!.station)?.name : 'finish'} — {ovr.bib} {ovr.name}</Dialog.Title>
-						<Dialog.Description>{#if ovr.station}Sets this runner's time at the checkpoint. Their reads there are voided (still listed on the Reads page, where they can be restored) and replaced by one manual read.{:else}Replaces this runner's finish time in the ranking. The original reads are kept. Needs a reason; a proof photo is optional.{/if}</Dialog.Description>
+						<Dialog.Title class="font-display text-4xl leading-[0.85] font-black uppercase">Override {ovr.station ? ovr.cps.find((c) => c.id === ovr!.station)?.name : 'finish'} {ovr.dir} — {ovr.bib} {ovr.name}</Dialog.Title>
+						<Dialog.Description>{#if ovr.dir === 'out'}Sets when this runner checked out of the station (the marshal's OUT). Their OUT taps there are voided (still listed on the Reads page, where they can be restored) and replaced by one manual OUT. Timing does not change; the time spent there does.{:else if ovr.station}Sets this runner's check-in time at the checkpoint. Their IN and WAIT reads there are voided (still listed on the Reads page, where they can be restored) and replaced by one manual read; OUT taps are kept.{:else}Replaces this runner's finish time in the ranking. The original reads are kept. Needs a reason; a proof photo is optional.{/if}</Dialog.Description>
 					</Dialog.Header>
 					{#if ovrErr}<p class="font-bold text-destructive" role="alert">{ovrErr}</p>{/if}
 					{#if ovr.cps.length}
@@ -528,28 +539,33 @@
 							{/each}
 						</div>
 					{/if}
+					<div class="flex gap-2" role="radiogroup" aria-label="In or out">
+						{#each [['in', 'IN (check in)'], ['out', 'OUT (check out)']] as const as [d, label] (d)}
+							<button type="button" role="radio" aria-checked={ovr.dir === d} disabled={d === 'out' && !ovr.station && !ovr.finishId} onclick={() => pickOvrStation(ovr!.station, d)} class="h-11 border-2 border-border px-3 font-bold uppercase disabled:opacity-40 {ovr.dir === d ? 'bg-primary text-primary-foreground' : 'bg-card'}">{label}</button>
+						{/each}
+					</div>
 					<div class="grid gap-3 sm:grid-cols-2">
-						<label class="block font-bold uppercase">{ovr.station ? 'Date' : 'Finish date'}<input type="date" bind:value={ovr.day} class="mt-1 block h-12 w-full border-2 border-border bg-background px-3" /></label>
-						<label class="block font-bold uppercase">{ovr.station ? 'Time' : 'Finish time'} (time of day)<input type="time" step="0.001" bind:value={ovr.at} class="mt-1 block h-12 w-full border-2 border-border bg-background px-3" /></label>
+						<label class="block font-bold uppercase">{ovr.station || ovr.dir === 'out' ? 'Date' : 'Finish date'}<input type="date" bind:value={ovr.day} class="mt-1 block h-12 w-full border-2 border-border bg-background px-3" /></label>
+						<label class="block font-bold uppercase">{ovr.station || ovr.dir === 'out' ? 'Time' : 'Finish time'} (time of day)<input type="time" step="0.001" bind:value={ovr.at} class="mt-1 block h-12 w-full border-2 border-border bg-background px-3" /></label>
 					</div>
 					{#if Number.isFinite(ovrMs)}
 						{@const moved = localDay(ovrMs) !== ovr.day}
 						<p class="text-sm" role="status">
-							Saves as <b>{new Date(ovrMs).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b>{#if ovr.start !== null}, {ovr.station ? 'time from start' : 'total time'} <b>{fmt(ovrMs - ovr.start)}</b>{/if}{#if moved} — the next day, because that time is before the start ({new Date(ovr.start!).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}){/if}.
+							Saves as <b>{new Date(ovrMs).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit' })}</b>{#if ovr.start !== null}, {ovr.station || ovr.dir === 'out' ? 'time from start' : 'total time'} <b>{fmt(ovrMs - ovr.start)}</b>{/if}{#if moved} — the next day, because that time is before the start ({new Date(ovr.start!).toLocaleString([], { weekday: 'short', hour: '2-digit', minute: '2-digit' })}){/if}.
 						</p>
 					{/if}
-					{#if !ovr.station && overrideOf(ovr.bib)}
+					{#if !ovr.station && ovr.dir === 'in' && overrideOf(ovr.bib)}
 						{@const o = overrideOf(ovr.bib)!}
 						<p class="border-2 border-destructive p-2 text-sm"><b class="uppercase text-destructive">Overridden</b> — {o.reason}{o.by ? ` (${o.by})` : ''}{#if o.has_photo} · <a class="underline" href="/admin/{data.event.slug}/override-photo/{ovr.bib}" target="_blank" rel="noopener">Photo</a>{/if}. Remove override = back to the reader's time.</p>
 					{/if}
-					{#if !ovr.station}
+					{#if !ovr.station && ovr.dir === 'in'}
 					<label class="block font-bold uppercase">Reason<input bind:value={ovrReason} maxlength="300" placeholder="e.g. Read delayed; photo shows runner first" class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 font-normal normal-case" /></label>
 					<label class="block font-bold uppercase">Your name<input bind:value={ovrBy} maxlength="80" class="mt-1 block h-12 w-full border-2 border-border bg-background px-3 font-normal normal-case" /></label>
 					<label class="block font-bold uppercase">Proof photo <span class="font-normal normal-case text-muted-foreground">(optional)</span><input type="file" accept="image/*" onchange={(e) => (ovrFile = e.currentTarget.files?.[0] ?? null)} class="mt-1 block" /></label>
 					{/if}
 					<div class="flex gap-2">
 						<Button class="h-11 font-bold uppercase" disabled={ovrBusy} onclick={saveOverride}>{ovrBusy ? 'Saving…' : 'Save override'}</Button>
-						{#if !ovr.station && overrideOf(ovr.bib)}<Button variant="outline" class="h-11 border-2 font-bold uppercase" disabled={ovrBusy} onclick={clearOverride}>Remove override</Button>{/if}
+						{#if !ovr.station && ovr.dir === 'in' && overrideOf(ovr.bib)}<Button variant="outline" class="h-11 border-2 font-bold uppercase" disabled={ovrBusy} onclick={clearOverride}>Remove override</Button>{/if}
 						<Button variant="outline" class="h-11 border-2 font-bold uppercase" onclick={() => (ovr = null)}>Cancel</Button>
 					</div>
 				</div>
@@ -1172,7 +1188,7 @@
 						<span><b>■ Black</b> = station tap or admin entry</span>
 						<span class="text-muted-foreground"><b>{byHand}</b> read{byHand === 1 ? '' : 's'} not from the reader</span>
 					</p>
-					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i] }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} onRemoveWait={removeWait} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
+					{#key `${c.id}-${progBatch}-${progQ}`}<ProgressTable course={c.course} rows={progTableRows} category={c.name} flags pageSize={printing ? 0 : 20} still={printing} onOverride={(r) => openOverride({ bib: r.bib, name: r.name, finishAt: r.at[c.course.findIndex((s) => s.kind === 'finish')] ?? null, ...finishOf(c.course, r), cps: c.course.flatMap((s, i) => (s.kind === 'checkpoint' ? [{ id: s.id, name: s.name, at: r.at[i], out: outOf(r, i) }] : [])) })} onPenalty={(r) => openPenalty(r)} onWait={(r) => openPenalty(r, 'wait')} onRemoveWait={removeWait} overridden={(bib) => !!overrideOf(bib)} release={runnerRelease} batchOf={progBatchCol} />{/key}
 				</section>
 				<!-- print only: the summary that closes the printed sheet -->
 				<section class="hidden space-y-3 border-2 border-black p-4 text-black print:block print:break-inside-avoid">
