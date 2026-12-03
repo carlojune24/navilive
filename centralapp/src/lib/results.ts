@@ -161,7 +161,7 @@ export function buildAwards(rows: Row[], o: CategoryOptions): Award[] {
  * the Finish IN becomes one more split.
  */
 export function computeResults(
-	cats: { id: number; name: string; gun_ms?: number | null; rank_by?: string }[],
+	cats: { id: number; name: string; gun_ms?: number | null; out_ms?: number | null; rank_by?: string }[],
 	ps: P[],
 	stations: S[],
 	reads: R[],
@@ -170,10 +170,12 @@ export function computeResults(
 	/** station ids a category passes, in order; nothing configured = every station (start, checkpoints, finish) */
 	courseFor: (categoryId: number) => number[] | null | undefined = () => null,
 	/** a runner in a batch is timed from the batch's own gun start; null gun_ms = batch not started */
-	batches: { id: number; gun_ms: number | null }[] = [],
+	batches: { id: number; gun_ms: number | null; out_ms?: number | null }[] = [],
 	/** the marshal WAIT rule (Settings): how much of a WAIT→IN gap is taken off the total */
 	waitCfg: WaitCfg = WAIT_DEFAULTS,
-	finishOut = false
+	finishOut = false,
+	/** Start has IN and OUT: the time at the start runs from the runner's start (the IN) to their Start OUT tap, else their wave's OUT */
+	startOut = false
 ): Cat[] {
 	const kind = new Map(stations.map((s) => [s.id, s]));
 	const byP = new Map<number, R[]>(); // every read but the OUTs: all the timing below works on these
@@ -272,6 +274,13 @@ export function computeResults(
 				for (const r of outP.get(p.id) ?? []) {
 					const at = inAt.get(r.station_id) ?? first.get(r.station_id);
 					if (at !== undefined && r.read_at_ms >= at) dwell.set(r.station_id, Math.min(dwell.get(r.station_id) ?? Infinity, r.read_at_ms - at));
+				}
+				const startSt = course.find((s) => s.kind === 'start');
+				if (startOut && startSt && start !== null) {
+					const tap = (outP.get(p.id) ?? []).filter((r) => r.station_id === startSt.id && r.read_at_ms >= start).map((r) => r.read_at_ms);
+					const groupOut = p.batch_id ? batches.find((b) => b.id === p.batch_id)?.out_ms : (cat as { out_ms?: number | null }).out_ms;
+					const out = tap.length ? Math.min(...tap) : groupOut != null && Number(groupOut) >= start ? Number(groupOut) : null;
+					if (out !== null) dwell.set(startSt.id, out - start);
 				}
 				track.set(p.bib, { start, first, by, src, dwell, waits });
 				const seen = new Map<number, number>();

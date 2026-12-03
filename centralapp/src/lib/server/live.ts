@@ -33,13 +33,13 @@ export async function loadResults(slug: string, mode: Mode, opts: { includeHidde
 }
 
 async function compute(slug: string, mode: Mode, opts: { includeHiddenAwards?: boolean }) {
-	const [ev] = await q<{ id: number; name: string; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; finish_in_out: boolean; backdrop: string | null; bg_v: number | null }>(
-		'select id, name, award_places, age_brackets, award_exclusive, award_config, finish_in_out, backdrop, (select (extract(epoch from b.updated_at)*1000)::float8 from event_champions_bg b where b.event_id=events.id) as bg_v from events where slug=$1',
+	const [ev] = await q<{ id: number; name: string; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; finish_in_out: boolean; start_in_out: boolean; backdrop: string | null; bg_v: number | null }>(
+		'select id, name, award_places, age_brackets, award_exclusive, award_config, finish_in_out, start_in_out, backdrop, (select (extract(epoch from b.updated_at)*1000)::float8 from event_champions_bg b where b.event_id=events.id) as bg_v from events where slug=$1',
 		[slug]
 	);
 	if (!ev) return null;
 	const [cats, ps, stations, reads, last, courseRows, batches, waitRow] = await Promise.all([
-		q('select id, name, gun_ms, rank_by from categories where event_id=$1 and archived_at is null order by sort, name', [ev.id]),
+		q('select id, name, gun_ms, out_ms, rank_by from categories where event_id=$1 and archived_at is null order by sort, name', [ev.id]),
 		q(`select p.id, p.bib, p.name, p.category_id, p.batch_id, p.gender, p.age, p.extra, (select (extract(epoch from ph.updated_at)*1000)::bigint from participant_photos ph where ph.participant_id=p.id) as photo, (select o.finish_ms::float8 from finish_overrides o where o.participant_id=p.id) as "finishOverride", p.penalty_ms::float8 as "penaltyMs", p.wait_ms::float8 as "waitMs", coalesce(p.release, b.release, c.release) as release, (select coalesce(json_agg(json_build_object('id',tm.id,'name',tm.name,'gender',tm.gender,'age',tm.age) order by tm.leg, tm.id),'[]'::json) from team_members tm where tm.participant_id=p.id) as members from participants p left join batches b on b.id=p.batch_id left join categories c on c.id=p.category_id where p.event_id=$1`, [ev.id]),
 		q(`select id, ${STATION_SHOWN} as name, kind, ord from stations where event_id=$1`, [ev.id]),
 		// a read belongs to the participant whose bib it carries, else whose tag matches
@@ -51,7 +51,7 @@ async function compute(slug: string, mode: Mode, opts: { includeHiddenAwards?: b
 		),
 		q<{ ago: number | null }>("select extract(epoch from now()-max(ingested_at))*1000 as ago from reads where event_id=$1", [ev.id]),
 		q<{ category_id: number; station_id: number }>('select cc.category_id, cc.station_id from category_courses cc join categories c on c.id=cc.category_id where c.event_id=$1 order by cc.category_id, cc.ord', [ev.id]),
-		q<{ id: number; name: string; category_id: number; gun_ms: number | null }>('select b.id, b.name, b.category_id, b.gun_ms from batches b join categories c on c.id=b.category_id where c.event_id=$1 order by (case when b.name ~ \'^[0-9]{1,9}$\' then b.name::int end), b.name, b.id', [ev.id]),
+		q<{ id: number; name: string; category_id: number; gun_ms: number | null; out_ms: number | null }>('select b.id, b.name, b.category_id, b.gun_ms, b.out_ms from batches b join categories c on c.id=b.category_id where c.event_id=$1 order by (case when b.name ~ \'^[0-9]{1,9}$\' then b.name::int end), b.name, b.id', [ev.id]),
 		// the marshal WAIT rule (Settings → Marshal wait time)
 		q<{ value: string }>("select value from app_settings where key='marshal_wait'")
 	]);
@@ -60,7 +60,7 @@ async function compute(slug: string, mode: Mode, opts: { includeHiddenAwards?: b
 	const { cfg } = parseConfig(ev.award_config); // always usable; bad stored values fall back to defaults
 	const defaults = { places: ev.award_places, brackets: ev.age_brackets, exclusive: ev.award_exclusive };
 	const hidden = !cfg.reveal && !opts.includeHiddenAwards;
-	let categories = computeResults(cats, ps, stations, reads, mode, (id) => resolveOptions(defaults, cfg, id), (id) => courses.get(id), batches, parseWaitCfg(waitRow[0]?.value ?? null), ev.finish_in_out);
+	let categories = computeResults(cats, ps, stations, reads, mode, (id) => resolveOptions(defaults, cfg, id), (id) => courses.get(id), batches, parseWaitCfg(waitRow[0]?.value ?? null), ev.finish_in_out, ev.start_in_out);
 	// taken before the release rules hide held finish reads; 30 so a batch filter on the board still has 5 to show
 	categories = categories.map((c) => ({ ...c, recent: recentFinishers(c.course, c.progress, 30) }));
 	const finishers = finishLine(categories, 5); // the Finish view: any category, with the unofficial time

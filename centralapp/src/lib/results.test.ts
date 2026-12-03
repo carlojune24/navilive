@@ -316,3 +316,17 @@ describe('Finish has IN and OUT', () => {
 		expect(run(false).rows.map((r) => [r.bib, r.time])).toEqual([['102', 60 * min - 1], ['101', 70 * min - 1]]);
 	});
 });
+
+describe('Start has IN and OUT', () => {
+	// gun (the Start IN) at 1000; 101 tapped OUT at the start 61 s later; 102 has no tap, so the wave's OUT (91 s later) counts
+	const reads: R[] = [{ pid: 1, station_id: 1, read_at_ms: 62000, out: true }];
+	const run = (startOut: boolean) => computeResults([{ id: 10, name: '10K', gun_ms: 1000, out_ms: 92000 }], ps, st, reads, 'gun', undefined, undefined, [], undefined, false, startOut)[0];
+	it('on: the time at the start runs from the IN to the OUT tap, else the wave OUT', () => {
+		const p = run(true).progress;
+		expect(p.find((r) => r.bib === '101')?.dwell?.[0]).toBe(61000);
+		expect(p.find((r) => r.bib === '102')?.dwell?.[0]).toBe(91000);
+	});
+	it('off: no time at the start', () => {
+		expect(run(false).progress.find((r) => r.bib === '102')?.dwell).toBeUndefined();
+	});
+});
