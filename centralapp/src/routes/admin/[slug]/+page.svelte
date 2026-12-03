@@ -701,7 +701,7 @@
 	{#if form?.revealSet !== undefined}<p class="border-2 border-border bg-card p-3 font-bold">{form.revealSet ? 'Awards are now visible on the live board.' : 'Awards are now hidden from the public board.'}</p>{/if}
 	{#if form?.saved}<p class="border-2 border-border bg-card p-3 font-bold">Participant saved.</p>{/if}
 	{#if form?.manualAdded}<p class="border-2 border-border bg-card p-3 font-bold">Manual read added.</p>{/if}
-	{#if form?.readsUploaded}<p class="border-2 border-border bg-card p-3 font-bold">File read: {form.readsUploaded.received} reads. {form.readsUploaded.inserted} new, {form.readsUploaded.duplicates} already here (skipped){form.readsUploaded.updated ? `, ${form.readsUploaded.updated} void changes applied` : ''}.</p>{/if}
+	{#if form?.readsUploaded}<p class="border-2 border-border bg-card p-3 font-bold">File read: {form.readsUploaded.received} reads. {form.readsUploaded.inserted} new, {form.readsUploaded.duplicates} already here (skipped){form.readsUploaded.updated ? `, ${form.readsUploaded.updated} void changes applied` : ''}{form.readsUploaded.refused ? `, ${form.readsUploaded.refused} undos refused (the runner already has a later read)` : ''}.</p>{/if}
 	{#if form?.cleared !== undefined}<p class="border-2 border-border bg-card p-3 font-bold">Cleared {form.cleared} reads.</p>{/if}
 
 
@@ -1920,7 +1920,7 @@
 								<Table.Cell>{r.station ?? '—'}</Table.Cell>
 								<Table.Cell class="font-display text-2xl font-black">{r.bib ?? '?'}</Table.Cell>
 								<Table.Cell>{r.name || (r.bib ? '—' : r.tag)}</Table.Cell>
-								<Table.Cell><b class={r.source === 'rfid' ? 'text-muted-foreground' : ''}>{sourceLabel(r.source)}</b>{#if r.is_out}<b class="ml-1 border-2 border-border px-1" title="The marshal's second tap: the runner checked out of this station">OUT</b>{/if} {#if r.is_wait}<b class="ml-1 border-2 border-border px-1" title="Marshal WAIT: the runner queued here; the IN after it ends the wait">WAIT</b>{/if}{#if r.device_id && !['MANUAL', 'MANUAL-CENTRAL'].includes(r.device_id)}<span class="block text-xs text-muted-foreground">{r.device_id}</span>{/if}</Table.Cell>
+								<Table.Cell><b class={r.source === 'rfid' ? 'text-muted-foreground' : ''}>{sourceLabel(r.source)}</b>{#if r.source === 'marshal' && !r.is_out && !r.is_wait}<b class="ml-1 border-2 border-border px-1" title="Marshal IN: the runner went into this station (after a WAIT, the tap that ended the wait)">IN</b>{/if}{#if r.is_out}<b class="ml-1 border-2 border-border px-1" title="The marshal's second tap: the runner checked out of this station">OUT</b>{/if} {#if r.is_wait}<b class="ml-1 border-2 border-border px-1" title="Marshal WAIT: the runner queued here; the IN after it ends the wait">WAIT</b>{/if}{#if r.device_id && !['MANUAL', 'MANUAL-CENTRAL'].includes(r.device_id)}<span class="block text-xs text-muted-foreground">{r.device_id}</span>{/if}</Table.Cell>
 								<Table.Cell class="text-right">
 									<form method="POST" action="?tab={tab}&/voidRead" use:enhance class="inline">
 										<input type="hidden" name="id" value={r.id} />
@@ -2012,10 +2012,10 @@
 			</section>
 
 			<form method="POST" action="?tab={tab}&/uploadReads" enctype="multipart/form-data" use:enhance class="space-y-3 border-2 border-border bg-card p-4">
-				<h2 class="font-display text-3xl font-black uppercase">Upload a station file</h2>
-				<p class="text-muted-foreground">For a laptop that could not connect during the race. In the station app: Results &rarr; Export &rarr; All reads (CSV or JSON), or Setup &rarr; Export this station. Reads already received are skipped, so uploading the same file twice, or a file that overlaps what was sent live, adds nothing twice.</p>
+				<h2 class="font-display text-3xl font-black uppercase">Upload a station or marshal file</h2>
+				<p class="text-muted-foreground">For a laptop or marshal phone that could not connect during the race. Marshal phone: Menu &rarr; Export taps. In the station app: Results &rarr; Export &rarr; All reads (CSV or JSON), or Setup &rarr; Export this station. Reads already received are skipped, so uploading the same file twice, or a file that overlaps what was sent live, adds nothing twice.</p>
 				<div class="flex flex-wrap items-end gap-2">
-					<input type="file" name="file" accept=".csv,.json,text/csv,application/json" required class="h-11 min-w-0 flex-1 border-2 border-border bg-card px-3 py-2" aria-label="Station app export file" />
+					<input type="file" name="file" accept=".csv,.json,text/csv,application/json" required class="h-11 min-w-0 flex-1 border-2 border-border bg-card px-3 py-2" aria-label="Station app or marshal export file" />
 					<Button type="submit" class="h-11 font-bold uppercase">Upload reads</Button>
 				</div>
 			</form>

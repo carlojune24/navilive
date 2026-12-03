@@ -13,7 +13,7 @@ import { importBibs, importRows, importTeams } from '$lib/server/participants';
 import { stationOverview, MATCH } from '$lib/server/stationdata';
 import { loadLaptops } from '$lib/server/monitor';
 import { insertReads } from '$lib/server/ingest';
-import { parseReadsFile } from '$lib/readfile';
+import { parseMarshalBackup, parseReadsFile } from '$lib/readfile';
 import { buildTrack, isTrack, type RawPoint, type Track } from '$lib/gpx';
 import { SERVICE_KEYS } from '$lib/services';
 import { defaultCourse } from '$lib/progress';
@@ -429,12 +429,15 @@ export const actions = {
 		const file = (await request.formData()).get('file');
 		if (!(file instanceof File) || !file.size) return fail(400, { error: 'Choose a station app export file (.csv or .json).' });
 		if (file.size > 20_000_000) return fail(400, { error: 'File is too large (max 20 MB).' });
-		const { reads, error: bad } = parseReadsFile(file.name, await file.text());
+		const text = await file.text();
+		// a marshal phone's Export taps file goes in as marshal taps (keeps IN/OUT/WAIT); anything else is a station file
+		const { reads, error: bad } = parseMarshalBackup(text, params.slug) ?? parseReadsFile(file.name, text);
 		if (bad) return fail(400, { error: `Nothing uploaded. ${bad}` });
-		const res = { received: 0, inserted: 0, updated: 0, duplicates: 0 };
+		const res = { received: 0, inserted: 0, updated: 0, duplicates: 0, refused: 0 };
 		for (let i = 0; i < reads.length; i += 2000) {
 			const r = await insertReads(e.id, reads.slice(i, i + 2000));
-			for (const k of Object.keys(res) as (keyof typeof res)[]) res[k] += r[k];
+			for (const k of ['received', 'inserted', 'updated', 'duplicates'] as const) res[k] += r[k];
+			res.refused += r.locked.length;
 		}
 		await q("select pg_notify('reads', $1)", [String(e.id)]); // open boards refetch
 		return { readsUploaded: res };

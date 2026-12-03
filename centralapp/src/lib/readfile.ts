@@ -60,3 +60,28 @@ export function parseReadsFile(name: string, text: string): { reads: FileRead[];
 	}
 	return { reads };
 }
+
+export type MarshalRead = { tag: string; bib: string; station: string; read_at_ms: number; device_id: string; voided: boolean; out: boolean; wait: boolean; server_time: true };
+
+/** A marshal phone's Menu → Export taps file ({v:1, slug, reads}), or null when the text is not one. Sent through the marshal
+ *  path (server_time) so IN/OUT/WAIT keep their kind and a tap the phone already sent dedupes on device + tag + stamp. */
+export function parseMarshalBackup(text: string, slug: string): { reads: MarshalRead[]; error?: string } | null {
+	let doc: any;
+	try {
+		doc = JSON.parse(text.replace(/^﻿/, ''));
+	} catch {
+		return null;
+	}
+	if (doc?.v !== 1 || typeof doc.slug !== 'string' || !Array.isArray(doc.reads)) return null;
+	if (doc.slug !== slug) return { reads: [], error: `This marshal file is for event "${doc.slug}", not this one.` };
+	if (!doc.reads.length) return { reads: [], error: 'The file has no taps' };
+	if (doc.reads.length > MAX_ROWS) return { reads: [], error: `Too many rows (max ${MAX_ROWS})` };
+	const reads: MarshalRead[] = [];
+	for (const [i, r] of doc.reads.entries()) {
+		const tag = String(r?.tag ?? '').trim();
+		if (!tag || !Number.isSafeInteger(r?.read_at_ms) || r.read_at_ms <= 0 || typeof r.device_id !== 'string')
+			return { reads: [], error: `Row ${i + 1}: needs tag, read_at_ms and device_id` };
+		reads.push({ tag, bib: String(r.bib ?? '').trim(), station: String(r.station ?? '').trim(), read_at_ms: r.read_at_ms, device_id: r.device_id, voided: r.voided === true, out: r.out === true, wait: r.wait === true && r.out !== true, server_time: true });
+	}
+	return { reads };
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseReadsFile } from './readfile';
+import { parseMarshalBackup, parseReadsFile } from './readfile';
 
 const CSV = 'epoch_ms,station,bib,runner,tag,device,seq,voided,exact_time,note\n1760000000123,Checkpoint1,3,Ivan,AB12,MANUAL,1,false,true,\n1760000001000,"Check, 2",,,\'-5,R1,2,true,true,\n';
 
@@ -23,5 +23,21 @@ describe('parseReadsFile', () => {
 		expect(parseReadsFile('x.csv', 'epoch_ms,tag,device\nsoon,A,D\n').error).toMatch(/bad read time/);
 		expect(parseReadsFile('x.csv', 'name,age\nBob,3\n').error).toMatch(/epoch_ms/);
 		expect(parseReadsFile('x.json', '{"runners":[]}').error).toMatch(/reads/);
+	});
+});
+
+describe('parseMarshalBackup', () => {
+	const file = (o: object) => JSON.stringify({ v: 1, slug: 'race', exported_at: 1, ...o });
+	const tap = { tag: 'BIB-D109', bib: 'D109', station: 'STATION 1', read_at_ms: 1796261277700, voided: false, out: false, wait: true, device_id: 'carlo ca' };
+	it('keeps kind and marks taps as marshal taps', () => {
+		const r = parseMarshalBackup(file({ reads: [tap, { ...tap, wait: false, read_at_ms: 1796261287571 }] }), 'race')!;
+		expect(r.error).toBeUndefined();
+		expect(r.reads.map((x) => [x.wait, x.out, x.server_time])).toEqual([[true, false, true], [false, false, true]]);
+	});
+	it('rejects another event and bad rows; ignores station files', () => {
+		expect(parseMarshalBackup(file({ reads: [tap] }), 'other')!.error).toMatch(/not this one/);
+		expect(parseMarshalBackup(file({ reads: [{ ...tap, read_at_ms: 'x' }] }), 'race')!.error).toMatch(/Row 1/);
+		expect(parseMarshalBackup('{"reads":[]}', 'race')).toBeNull();
+		expect(parseMarshalBackup('epoch_ms,tag', 'race')).toBeNull();
 	});
 });

@@ -57,6 +57,15 @@
 	let view = $state<View>('incoming');
 	let catFilter = $state<number | null>(null); // null = every category: a checkpoint sees them all
 	let menuOpen = $state(false);
+	let tapsOpen = $state(false);
+	// My taps: this phone's latest tap per runner and kind, newest first; one still in the queue has not reached the server
+	const myTaps = $derived.by(() => {
+		const sending = new Set(queue.map((t) => `${mineKeyOf(t)}|${t.read_at_ms}|${t.voided}`));
+		const names = new Map((board?.participants ?? []).map((p) => [p.bib, p.name]));
+		return Object.values(mine)
+			.map((t) => ({ t, name: names.get(t.bib) ?? '', sent: !sending.has(`${mineKeyOf(t)}|${t.read_at_ms}|${t.voided}`) }))
+			.sort((a, b) => b.t.read_at_ms - a.t.read_at_ms);
+	});
 	// fullscreen: opened from the Home Screen there are no browser bars; elsewhere the Fullscreen API where the browser has it
 	// (Android, iPad, laptop; never an iPhone browser, which only goes bar-less as a Home Screen app)
 	const K_TIP = 'nv.m.hometip';
@@ -1102,6 +1111,7 @@
 			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={changeName}>Change name</Button>
 			{#if canFull}<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={toggleFull}>{isFull ? 'Exit fullscreen' : 'Fullscreen'}</Button>{/if}
 			{#if installEvt}<Button class="h-12 font-bold uppercase" onclick={install}>Install as app</Button>{/if}
+			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={() => ((menuOpen = false), (tapsOpen = true))}>My taps ({myTaps.length})</Button>
 			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={exportTaps}>Export taps</Button>
 			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={() => importInput.click()}>Import taps</Button>
 			<input bind:this={importInput} type="file" accept=".json,application/json" class="hidden" onchange={importTaps} />
@@ -1122,6 +1132,28 @@
 			</div>
 		{/if}
 		<p class="text-sm text-muted-foreground">This phone: {deviceId}</p>
+	</Dialog.Content>
+</Dialog.Root>
+
+<Dialog.Root bind:open={tapsOpen}>
+	<Dialog.Content class="flex max-h-[90dvh] flex-col">
+		<Dialog.Header>
+			<Dialog.Title class="font-display text-3xl font-black uppercase">My taps</Dialog.Title>
+			<Dialog.Description>Saved on this phone · {queue.length ? `${queue.length} waiting to send` : 'all sent'}</Dialog.Description>
+		</Dialog.Header>
+		{#if myTaps.length}
+			<ul class="-mx-1 divide-y-2 divide-border overflow-y-auto border-2 border-border">
+				{#each myTaps as { t, name: n, sent } (mineKeyOf(t))}
+					<li class="flex items-center gap-2 px-2 py-2 {t.voided ? 'text-muted-foreground line-through' : ''}">
+						<span class="w-14 shrink-0 font-bold uppercase">{t.out ? 'Out' : t.wait ? 'Wait' : 'In'}</span>
+						<span class="min-w-0 flex-1 truncate"><b>{t.bib}</b>{n ? ` ${n}` : ''}<span class="block text-xs text-muted-foreground no-underline">{phTime(t.read_at_ms)} · {t.station}{t.voided ? ' · undone' : ''}</span></span>
+						<span class="shrink-0 border-2 border-border px-1 text-xs font-bold uppercase {sent ? 'bg-start text-background' : 'bg-checkpoint text-background'}">{sent ? 'Sent' : 'Waiting'}</span>
+					</li>
+				{/each}
+			</ul>
+		{:else}
+			<p class="text-muted-foreground">No taps on this phone yet.</p>
+		{/if}
 	</Dialog.Content>
 </Dialog.Root>
 

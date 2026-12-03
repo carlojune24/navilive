@@ -12,7 +12,7 @@ export const load = async ({ params, url }) => {
 	const like = `%${search.replace(/[%_\\]/g, '\\$&')}%`;
 	const [reads, devices, totals] = await Promise.all([
 		q(
-			`select r.id, r.read_at_ms, r.tag, r.device_id, r.voided, r.is_out, r.is_wait, (extract(epoch from r.ingested_at)*1000)::bigint as received_ms,
+			`select r.id, r.read_at_ms, r.tag, r.device_id, r.voided, r.is_out, r.is_wait, r.source, (extract(epoch from r.ingested_at)*1000)::bigint as received_ms,
 			        coalesce(r.bib, p.bib) as bib, p.name, (p.id is null) as unmatched
 			 from reads r left join participants p on ${MATCH}
 			 where r.event_id=$1 and r.station_id=$2
