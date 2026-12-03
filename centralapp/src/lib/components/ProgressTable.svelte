@@ -54,12 +54,16 @@
 			.join('\n');
 	// Rank and Runner stay on screen while the stations scroll sideways
 	const pinRank = $derived(`sticky left-0 z-10 w-20 min-w-20 ${big ? 'md:w-28 md:min-w-28' : ''}`);
-	const pinRunner = $derived(`sticky left-20 z-10 min-w-48 shadow-[2px_0_0_var(--border)] ${big ? 'md:left-28 md:min-w-72' : ''}`);
+	const pinRunner = $derived(`sticky left-20 z-10 min-w-48 ${big ? 'md:left-28 md:min-w-72' : ''}`);
+	// Category and Status pin after them at the measured widths, so only the station columns scroll
+	let wRank = $state(0), wRunner = $state(0), wCat = $state(0);
+	const pinL = (left: number) => `position:sticky;left:${left}px`;
+	const edgeL = 'z-10 shadow-[2px_0_0_var(--border)]';
 	// admin: the time's colour says how it got in (legend on the Progress page)
 	const srcColor = (s: string | null) => (s === 'override' || s === 'admin_manual' ? 'text-red-600 dark:text-red-400' : s === 'marshal' ? 'text-blue-600 dark:text-blue-400' : s === 'rfid' ? 'text-green-700 dark:text-green-400' : '');
-	// admin: Total time, Live board and the ⋯ menu stay pinned on the right, so only the stations scroll (rem offsets match the w-* widths)
+	// Total time (and on admin the Live board and ⋯ menu) stay pinned on the right, so only the stations scroll (rem offsets match the w-* widths)
 	const menu = $derived(!!(onPenalty || onWait || onOverride));
-	const pinR = (right: number) => (flags ? `position:sticky;right:${right}rem` : '');
+	const pinR = (right: number) => `position:sticky;right:${right}rem`;
 	const rLive = $derived(menu ? 3 : 0);
 	const rTotal = $derived(rLive + (release ? 12 : 0)); // Live board (w-48) sits between Total time and the menu
 </script>
@@ -68,17 +72,17 @@
 	<table class="w-full border-collapse text-left">
 		<thead>
 			<tr class="bg-primary text-primary-foreground">
-				<th class="{pinRank} bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}">Rank</th>
-				<th class="{pinRunner} bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}">{batchOf ? 'Bib-Wave' : 'Bib'}</th>
-				{#if showDivision}<th class="px-3 py-2 font-bold tracking-wide uppercase {head}">Category</th>{/if}
-				<th class="px-3 py-2 font-bold tracking-wide uppercase {head}">Status</th>
+				<th bind:offsetWidth={wRank} class="{pinRank} bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}">Rank</th>
+				<th bind:offsetWidth={wRunner} class="{pinRunner} bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}">Race number</th>
+				{#if showDivision}<th bind:offsetWidth={wCat} class="z-10 bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}" style={pinL(wRank + wRunner)}>Category</th>{/if}
+				<th class="{edgeL} bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}" style={pinL(wRank + wRunner + (showDivision ? wCat : 0))}>Status</th>
 				{#each course as s, i (s.id)}
 					<th class="px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}">
 						{s.name}
 						<span class="block font-normal normal-case opacity-80">{arrived(i)} of {rows.length}</span>
 					</th>
 				{/each}
-				<th class="z-10 w-40 min-w-40 bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {flags ? 'shadow-[-2px_0_0_var(--border)]' : ''} {head}" style={pinR(rTotal)}>Total time</th>
+				<th class="z-10 w-40 min-w-40 bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase shadow-[-2px_0_0_var(--border)] {head}" style={pinR(rTotal)}>Total time</th>
 				{#if release}<th class="print:hidden z-10 w-48 min-w-48 bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}" style={pinR(rLive)}>Live board</th>{/if}
 				{#if menu}<th class="print:hidden z-10 w-12 min-w-12 bg-primary px-1 py-2 {head}" style={pinR(0)}><span class="sr-only">Actions</span></th>{/if}
 			</tr>
@@ -91,8 +95,8 @@
 						<span class="block font-display text-3xl leading-[0.9] font-black whitespace-nowrap {big ? 'md:text-5xl' : ''}">{r.bib}{#if batchOf?.(r.bib)}<span class="text-muted-foreground">-{batchOf(r.bib)}</span>{/if}</span>
 						<span class="block max-w-64 font-bold uppercase {big ? 'text-base md:text-xl md:max-w-96' : 'text-sm'}">{r.name || '—'}</span>
 					</td>
-					{#if showDivision}<td class="px-3 py-1 font-bold whitespace-nowrap uppercase {text}">{r.division ? categoryLabel(category, r.division) : '—'}</td>{/if}
-					<td class="px-3 py-1 whitespace-nowrap {text}">
+					{#if showDivision}<td class="z-10 bg-card px-3 py-1 font-bold whitespace-nowrap uppercase {text}" style={pinL(wRank + wRunner)}>{r.division ? categoryLabel(category, r.division) : '—'}</td>{/if}
+					<td class="{edgeL} bg-card px-3 py-1 whitespace-nowrap {text}" style={pinL(wRank + wRunner + (showDivision ? wCat : 0))}>
 						{#if held(r)}<b>Verifying</b>{:else if r.state === 'finished'}<b>Finished</b>{:else if r.state === 'on-course'}{r.last ? `At ${r.last}` : 'Started'}{:else}{status[r.state]}{/if}
 						{#if flags && r.missed.length}<span class="block w-fit border-2 border-destructive px-1 text-xs font-bold text-destructive uppercase">Missed {r.missed.length}: {r.missed.join(', ')}</span>{/if}
 					</td>
@@ -142,7 +146,7 @@
 								</span>
 							</td>
 					{:else}
-						<td class="px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black">{r.time !== null ? fmt(r.time) : '—'}{#if r.penalty && r.time !== null}<span class="block font-sans text-xs font-bold text-destructive normal-case" title="Included in the total time">+{fmt(r.penalty)} penalty</span>{/if}{#if r.wait && r.time !== null}<span class="block font-sans text-xs font-bold text-start normal-case" title="Already taken off the total time">−{fmt(r.wait)} wait</span>{/if}</td>
+						<td class="z-10 bg-card px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black shadow-[-2px_0_0_var(--border)]" style={pinR(0)}>{r.time !== null ? fmt(r.time) : '—'}{#if r.penalty && r.time !== null}<span class="block font-sans text-xs font-bold text-destructive normal-case" title="Included in the total time">+{fmt(r.penalty)} penalty</span>{/if}{#if r.wait && r.time !== null}<span class="block font-sans text-xs font-bold text-start normal-case" title="Already taken off the total time">−{fmt(r.wait)} wait</span>{/if}</td>
 					{/if}
 					{#if release}<td class="print:hidden z-10 bg-card px-3 py-1 whitespace-nowrap {text}" style={pinR(rLive)}>{@render release(r)}</td>{/if}
 					{#if menu}

@@ -129,12 +129,12 @@
 		batchCycle = false;
 		el.value = String(i + 1);
 	}
-	// Cycle waves: every 10 s the next wave still on course; a wave whose runners have all finished is left out
+	// Cycle waves: every 10 s the next wave on course; waves not started yet, and waves whose runners have all finished, are left out
 	let batchCycle = $state(false);
 	const liveBatches = $derived(
 		catBatches.filter((b) => {
 			const rs = (cat?.progress ?? []).filter((r) => res.batchOf[r.bib] === b.id);
-			return rs.some((r) => r.state !== 'finished');
+			return rs.some((r) => r.state !== 'not-started') && rs.some((r) => r.state !== 'finished');
 		})
 	);
 	const nextLive = () => {
@@ -386,6 +386,9 @@
 
 <!-- with sponsors, a laptop or TV screen is locked to the screen height: only the board scrolls, so the sponsor strip always shows -->
 <div class="chakra theme-{data.theme} flex min-h-screen flex-col p-4 md:p-6 {data.sponsors.length ? 'md:h-screen md:overflow-hidden' : ''}">
+	<!-- the same looping backdrop as the Champions podium, behind every view; the red glows show while it loads or with reduced motion -->
+	<div class="glow fixed inset-0 -z-10 overflow-hidden" aria-hidden="true"><span class="b1"></span><span class="b2"></span><span class="b3"></span></div>
+	<video class="loop fixed inset-0 -z-10 size-full object-cover" src="/champions-loop.webm" autoplay muted loop playsinline disablepictureinpicture aria-hidden="true"></video>
 	{#if podium && cat}
 		<!-- full-screen Champions podium for one award (2nd · 1st · 3rd only). Its own dark red look whatever the board theme:
 		     a slowly moving red backdrop (or the organizer's Champions background), partner logos top left, organizer logos
@@ -1036,7 +1039,7 @@
 		.glow span {
 			animation: none;
 		}
-		.champs .loop {
+		.loop {
 			display: none;
 		}
 	}
