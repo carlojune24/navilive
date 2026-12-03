@@ -1,6 +1,6 @@
 import { pool } from './db';
 import type { PoolClient } from 'pg';
-import { seenBy, stampShift, undoLocked } from '$lib/marshal';
+import { seenBy, undoLocked } from '$lib/marshal';
 import { defaultCourse } from '$lib/progress';
 
 export type InRead = { tag: string; read_at_ms: number; device_id?: unknown; station?: unknown; bib?: unknown; voided?: unknown; server_time?: unknown; src?: unknown; out?: unknown; wait?: unknown };
@@ -33,11 +33,11 @@ export async function insertReads(eventId: number, reads: InRead[], keyId: numbe
 		let inserted = 0;
 		let updated = 0;
 		const locked: number[] = []; // indexes of marshal Undos refused because the runner has a later read
-		const shift = stampShift(reads.filter((r) => r.server_time === true).map((r) => r.read_at_ms), Date.now());
 		for (const [i, r] of reads.entries()) {
-			// a marshal tap: the server's clock decides the time, the phone's stamp only keys resends and Undo
+			// a marshal tap keeps the time it was tapped: the phone stamps it with the server's clock (its offset), so a tap
+			// that waited offline is not moved to when the connection came back
 			const marshal = r.server_time === true;
-			const at = marshal ? r.read_at_ms + shift : r.read_at_ms;
+			const at = r.read_at_ms;
 			if (marshal) {
 				if (r.voided === true && (await undoRefused(c, eventId, String(r.device_id ?? ''), r.tag, r.read_at_ms))) {
 					locked.push(i);

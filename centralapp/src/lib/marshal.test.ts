@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyLocal, batchState, released, outsGained, route, upNext, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, stampShift, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
+import { applyLocal, batchState, released, outsGained, route, upNext, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
 import { defaultCourse } from './progress';
 import { parseHeartbeat } from './heartbeat';
 
@@ -142,12 +142,6 @@ describe('lastThrough', () => {
 	});
 });
 
-describe('stampFor', () => {
-	it('uses the server clock for a prompt tap', () => expect(stampFor(100_000, 101_500)).toBe(101_500));
-	it('keeps the phone time for a tap that waited offline', () => expect(stampFor(100_000, 200_000)).toBe(100_000));
-	it('keeps the phone time when it claims to be far in the future', () => expect(stampFor(300_000, 100_000)).toBe(300_000));
-});
-
 describe('undoLocked', () => {
 	// course: start 1, CP 2, CP 3, finish 4
 	const course = [1, 2, 3, 4];
@@ -181,16 +175,6 @@ describe('finish added before a checkpoint (ord: Start, Finish, CP1)', () => {
 		expect(runnerState('102', seenBy([{ bib: '102', station_id: 1, at: 1 }]), 3, c)).toBe('incoming');
 		expect(runnerState('103', seenBy([{ bib: '103', station_id: 3, at: 5 }]), 2, c)).toBe('incoming');
 	});
-});
-
-describe('stampShift', () => {
-	it('a prompt single tap gets the server time, as stampFor gives', () => expect(100_000 + stampShift([100_000], 101_500)).toBe(101_500));
-	it('an IN and an OUT sent together keep their spacing', () => {
-		const shift = stampShift([100_000, 106_000], 107_000);
-		expect([100_000 + shift, 106_000 + shift]).toEqual([101_000, 107_000]);
-	});
-	it('a batch that waited offline keeps the phone times', () => expect(stampShift([100_000, 106_000], 500_000)).toBe(0));
-	it('nothing to stamp', () => expect(stampShift([], 1)).toBe(0));
 });
 
 describe('IN and OUT overlays', () => {
