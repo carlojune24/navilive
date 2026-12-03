@@ -2,7 +2,6 @@
 	import { onMount, untrack } from 'svelte';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import Trophy from '@lucide/svelte/icons/trophy';
-	import X from '@lucide/svelte/icons/x';
 	import Maximize from '@lucide/svelte/icons/maximize-2';
 	import RouteMap from '$lib/components/RouteMap.svelte';
 	import ProgressTable from '$lib/components/ProgressTable.svelte';
@@ -407,7 +406,6 @@
 				<div class="glow absolute inset-0 -z-10 overflow-hidden" aria-hidden="true"><span class="b1"></span><span class="b2"></span><span class="b3"></span></div>
 				<video class="loop absolute inset-0 -z-10 size-full object-cover" src="/champions-loop.webm" autoplay muted loop playsinline disablepictureinpicture aria-hidden="true"></video>
 			{/if}
-			<button type="button" onclick={closePodium} class="close absolute top-4 right-4 z-10 rounded-full border border-white/25 bg-black/30 p-2 opacity-0 transition hover:bg-black/60 focus-visible:opacity-100 md:top-6 md:right-6" aria-label="Close and go back to the awards" title="Close (Esc)"><X class="size-7 md:size-9" strokeWidth={3} /></button>
 			<div class="m-auto flex w-full max-w-[110rem] flex-col px-[4vw] py-[3vh]">
 				<!-- logos: partners · organizers · timing -->
 				<div class="grid grid-cols-[1fr_auto_1fr] items-center gap-6">
@@ -945,9 +943,6 @@
 	.champs {
 		background: #0a0000;
 		isolation: isolate;
-	}
-	.champs:hover .close {
-		opacity: 1;
 	}
 	.champs .title {
 		font-size: min(11vw, 9vh);

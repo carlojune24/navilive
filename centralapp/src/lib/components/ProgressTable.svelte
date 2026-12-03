@@ -11,7 +11,11 @@
 	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, onRemoveWait, still = false }: Props = $props();
 	// r.wait also holds the marshal WAITs (removed per station below); the Wait time dialog edits only the minutes set by hand
 	const handWait = (r: ProgressRow) => Math.max(0, Math.round((r.wait ?? 0) - (r.waits ?? []).reduce<number>((a, w) => a + (w ?? 0), 0)));
-	const showDivision = $derived(rows.some((r) => r.division)); // pageSize 0 = show every row
+	// admin shows the Category column; the live board shows Gun time there instead (pageSize 0 = show every row)
+	const showDivision = $derived(flags && rows.some((r) => r.division));
+	// gun time: the runner's Start IN (time of day), else the start their time runs from
+	const si = $derived(course.findIndex((s) => s.kind === 'start'));
+	const gunAt = (r: ProgressRow) => (si >= 0 ? r.at[si] : null) ?? r.start;
 
 	// when a new finish changes the places, rows slide to their new spot; people who ask for less motion get none
 	let reduceMotion = $state(false);
@@ -59,9 +63,7 @@
 	let wRank = $state(0), wRunner = $state(0), wCat = $state(0);
 	const pinL = (left: number) => `position:sticky;left:${left}px`;
 	const edgeL = 'z-10 shadow-[2px_0_0_var(--border)]';
-	// the line at the right edge of the pinned columns: Status on admin, else Category, else Runner
-	const edgeCat = $derived(flags ? '' : edgeL);
-	const edgeRunner = $derived(flags || showDivision ? '' : edgeL);
+	// the line at the right edge of the pinned columns: Status on admin, Gun time on the live board
 	// admin: the time's colour says how it got in (legend on the Progress page)
 	const srcColor = (s: string | null) => (s === 'override' || s === 'admin_manual' ? 'text-red-600 dark:text-red-400' : s === 'marshal' ? 'text-blue-600 dark:text-blue-400' : s === 'rfid' ? 'text-green-700 dark:text-green-400' : '');
 	// Total time (and on admin the Live board and ⋯ menu) stay pinned on the right, so only the stations scroll (rem offsets match the w-* widths)
@@ -84,8 +86,9 @@
 		<thead>
 			<tr class="bg-primary text-primary-foreground">
 				<th bind:offsetWidth={wRank} class="{pinRank} bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}">Rank</th>
-				<th bind:offsetWidth={wRunner} class="{pinRunner} {edgeRunner} bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}">Race number</th>
-				{#if showDivision}<th bind:offsetWidth={wCat} class="z-10 {edgeCat} bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}" style={pinL(wRank + wRunner)}>Category</th>{/if}
+				<th bind:offsetWidth={wRunner} class="{pinRunner} bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}">Race number</th>
+				{#if showDivision}<th bind:offsetWidth={wCat} class="z-10 bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}" style={pinL(wRank + wRunner)}>Category</th>{/if}
+				{#if !flags}<th class="{edgeL} bg-primary px-3 py-2 font-bold tracking-wide whitespace-nowrap uppercase {head}" style={pinL(wRank + wRunner)}>Gun time</th>{/if}
 				<!-- the live board has no Status column: the station cells already say where each runner is -->
 				{#if flags}<th class="{edgeL} bg-primary px-3 py-2 font-bold tracking-wide uppercase {head}" style={pinL(wRank + wRunner + (showDivision ? wCat : 0))}>Status</th>{/if}
 				{#each course as s, i (s.id)}
@@ -103,11 +106,12 @@
 			{#each shown as r (r.bib)}
 				<tr animate:flip={slide} class="print:break-inside-avoid border-b-2 border-border/15 {r.state === 'not-started' ? 'text-muted-foreground' : ''}">
 					<td class="{pinRank} bg-card font-display px-3 py-1 text-3xl leading-[0.9] font-black {big ? 'md:text-5xl' : ''}">{r.state === 'finished' && r.rank ? r.rank : '—'}</td>
-					<td class="{pinRunner} {edgeRunner} bg-card px-3 py-1">
+					<td class="{pinRunner} bg-card px-3 py-1">
 						<span class="block font-display text-3xl leading-[0.9] font-black whitespace-nowrap {big ? 'md:text-5xl' : ''}">{r.bib}{#if batchOf?.(r.bib)}<span class="text-muted-foreground">-{batchOf(r.bib)}</span>{/if}</span>
 						<span class="block max-w-64 font-bold uppercase {big ? 'text-base md:text-xl md:max-w-96' : 'text-sm'}">{r.name || '—'}</span>
 					</td>
-					{#if showDivision}<td class="z-10 {edgeCat} bg-card px-3 py-1 font-bold whitespace-nowrap uppercase {text}" style={pinL(wRank + wRunner)}>{r.division ? categoryLabel(category, r.division) : '—'}</td>{/if}
+					{#if showDivision}<td class="z-10 bg-card px-3 py-1 font-bold whitespace-nowrap uppercase {text}" style={pinL(wRank + wRunner)}>{r.division ? categoryLabel(category, r.division) : '—'}</td>{/if}
+					{#if !flags}<td class="{edgeL} bg-card px-3 py-1 font-display whitespace-nowrap {big ? 'text-3xl' : 'text-xl'} font-black" style={pinL(wRank + wRunner)}>{gunAt(r) !== null ? clock(gunAt(r)!) : '—'}</td>{/if}
 					{#if flags}<td class="{edgeL} bg-card px-3 py-1 whitespace-nowrap {text}" style={pinL(wRank + wRunner + (showDivision ? wCat : 0))}>
 						{#if held(r)}<b>Verifying</b>{:else if r.state === 'finished'}<b>Finished</b>{:else if r.state === 'on-course'}{r.last ? `At ${r.last}` : 'Started'}{:else}{status[r.state]}{/if}
 						{#if flags && r.missed.length}<span class="block w-fit border-2 border-destructive px-1 text-xs font-bold text-destructive uppercase">Missed {r.missed.length}: {r.missed.join(', ')}</span>{/if}
@@ -130,9 +134,11 @@
 								{#if r.waits?.[i] != null}<span class="block font-sans text-xs font-bold">Wait {fmt(r.waits[i]!)}</span>{/if}
 {/if}
 								{:else}
-								<!-- live board: at a checkpoint the big time is the time spent there (check in to check out), and so at the start once it has an OUT; IN while still there -->
-								{@const stay = course[i].kind === 'checkpoint' || (isStart(i) && r.dwell?.[i] != null)}
-								<span>{stay ? (r.dwell?.[i] != null ? fmt(r.dwell[i]!) : r.at[i] !== null ? 'IN' : '—') : (v ?? '—')}</span>
+								<!-- live board: every station (start, checkpoints, finish) shows IN once the runner is in, then the time spent there
+								     (check in to the marshal's OUT tap). Without an OUT there (start or finish not set to IN/OUT) the start shows its
+								     time of day once the runner is past it, and a finisher the finish time; a held finish still says FINISHED -->
+								{@const past = isStart(i) ? r.at.some((t, j) => j > i && t !== null) : course[i].kind === 'finish' && r.state === 'finished'}
+								<span>{r.dwell?.[i] != null ? fmt(r.dwell[i]!) : !past && (isStart(i) ? gunAt(r) : r.at[i]) !== null ? 'IN' : (v ?? '—')}</span>
 								{/if}
 								{#if !compact && !flags}
 								<!-- the read time as the station recorded it; the first line is the race time since the start -->
