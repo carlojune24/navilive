@@ -12,7 +12,7 @@ import { loadResults } from '$lib/server/live';
 import { importBibs, importRows, importTeams } from '$lib/server/participants';
 import { stationOverview, MATCH } from '$lib/server/stationdata';
 import { loadLaptops } from '$lib/server/monitor';
-import { insertReads } from '$lib/server/ingest';
+import { closeGaps, insertReads } from '$lib/server/ingest';
 import { parseMarshalBackup, parseReadsFile } from '$lib/readfile';
 import { buildTrack, isTrack, type RawPoint, type Track } from '$lib/gpx';
 import { SERVICE_KEYS } from '$lib/services';
@@ -762,6 +762,7 @@ export const actions = {
 		const voided = f.get('voided') === 'true';
 		const hit = await q('update reads set voided=$3, voided_by_admin=true where id=$1 and event_id=$2 returning id', [id, e.id, voided]);
 		if (hit.length) await q('insert into read_audit(event_id, read_id, action, reason) values($1,$2,$3,$4)', [e.id, id, voided ? 'void' : 'restore', String(f.get('reason') ?? '').trim().slice(0, 200)]);
+		if (hit.length) await closeGaps(pool, e.id, (await q<{ bib: string }>(`select p.bib from reads r join participants p on ${MATCH} where r.id=$1 and p.event_id=$2`, [id, e.id])).map((x) => x.bib));
 	},
 	manualRead: async ({ request, params }) => {
 		const e = await ev(params.slug);
@@ -785,6 +786,7 @@ export const actions = {
 		);
 		if (!res.length) return fail(400, { error: 'That exact read already exists' });
 		await q("insert into read_audit(event_id, read_id, action, reason) values($1,$2,'admin_add',$3)", [e.id, res[0].id, String(f.get('reason') ?? '').trim().slice(0, 200)]);
+		await closeGaps(pool, e.id, [p.bib]);
 		return { manualAdded: true };
 	},
 	// What the public live board shows. A batch may also 'inherit' its category's level; 'all' sets every category and clears the wave overrides.
@@ -870,6 +872,7 @@ export const actions = {
 				 on conflict(event_id, device_id, read_at_ms, tag, src) do update set voided=false, voided_by_admin=true`,
 				[e.id, station, (p.tag || 'BIB-' + p.bib).toUpperCase(), p.bib, at, 'ADMIN ' + by, 'st' + station + (out ? 'out' : ''), out]
 			);
+			await closeGaps(c, e.id, [p.bib]);
 			await c.query('commit');
 		} catch (err) {
 			await c.query('rollback');
@@ -891,6 +894,7 @@ export const actions = {
 		if (!p) return fail(404, { error: `No participant with bib ${bib}` });
 		const hit = await q(`update reads r set voided=true, voided_by_admin=true from participants p where p.id=$3 and r.event_id=$1 and r.station_id=$2 and r.is_wait and not r.voided and ${MATCH} returning r.id`, [e.id, station, p.id]);
 		if (!hit.length) return fail(404, { error: 'No wait at that station.' });
+		await closeGaps(pool, e.id, [bib]);
 		await q("select pg_notify('reads', $1)", [String(e.id)]); // open boards re-rank
 		return { waitRemoved: bib };
 	},

@@ -39,7 +39,7 @@ describe('buildTrail', () => {
 
 describe('sourceLabel', () => {
 	it('names every read type, the finish override, and leaves unknown keys readable', () => {
-		expect([null, 'rfid', 'marshal', 'station_manual', 'admin_manual', 'override', 'weird'].map(sourceLabel)).toEqual(['', 'RFID', 'Marshal tap', 'Station tap', 'Admin entry', 'Override', 'weird']);
+		expect([null, 'rfid', 'marshal', 'station_manual', 'admin_manual', 'auto', 'override', 'weird'].map(sourceLabel)).toEqual(['', 'RFID', 'Marshal tap', 'Station tap', 'Admin entry', 'Auto OUT', 'Override', 'weird']);
 	});
 });
 

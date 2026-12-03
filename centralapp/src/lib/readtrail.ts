@@ -1,5 +1,5 @@
 // One runner's read trail along their course: every read (voided ones too), which one counts, and what looks wrong.
-export type Source = 'rfid' | 'station_manual' | 'admin_manual' | 'marshal';
+export type Source = 'rfid' | 'station_manual' | 'admin_manual' | 'marshal' | 'auto'; // auto: an OUT the system made (autoclose)
 export type TrailRead = { id: number; station_id: number | null; read_at_ms: number; ingested_ms: number | null; device_id: string; source: Source; voided: boolean; key_label?: string | null; out?: boolean; wait?: boolean }; // out / wait: a marshal OUT or WAIT tap
 /** rfid = only the reader saw them, hand = only a person tapped/typed them, both = either way, none = no live read */
 export type Coverage = 'rfid' | 'hand' | 'both' | 'none';
@@ -8,7 +8,7 @@ export type Flag = 'order' | 'gap' | 'duplicate' | 'manual' | 'miss' | 'fast';
 export type Trail = { slots: Slot[]; flags: Flag[]; stray: TrailRead[] };
 
 export const isManual = (s: Source) => s !== 'rfid';
-export const SOURCE_LABEL: Record<Source, string> = { rfid: 'RFID', station_manual: 'Station tap', admin_manual: 'Admin entry', marshal: 'Marshal tap' };
+export const SOURCE_LABEL: Record<Source, string> = { rfid: 'RFID', station_manual: 'Station tap', admin_manual: 'Admin entry', marshal: 'Marshal tap', auto: 'Auto OUT' };
 /** The label for a read type as stored, plus 'override' (a finish time the admin corrected, which is not a read). Unknown keys show as is. */
 export const sourceLabel = (key: string | null | undefined) => (key === 'override' ? 'Override' : key ? (SOURCE_LABEL[key as Source] ?? key) : '');
 export const FAST_SPLIT_MS = 1000; // two checkpoints closer than this cannot both be a real crossing
