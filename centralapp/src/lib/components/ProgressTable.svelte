@@ -66,9 +66,17 @@
 	const pinR = (right: number) => `position:sticky;right:${right}rem`;
 	const rLive = $derived(menu ? 3 : 0);
 	const rTotal = $derived(rLive + (release ? 12 : 0)); // Live board (w-48) sits between Total time and the menu
+	// the sideways scrollbar is hidden while still and shows thin only while scrolling
+	let scrolling = $state(false);
+	let quiet: ReturnType<typeof setTimeout>;
+	const onScroll = () => {
+		scrolling = true;
+		clearTimeout(quiet);
+		quiet = setTimeout(() => (scrolling = false), 800);
+	};
 </script>
 
-<div class="overflow-x-auto print:overflow-visible">
+<div class="bar overflow-x-auto print:overflow-visible" class:scrolling onscroll={onScroll}>
 	<table class="w-full border-collapse text-left">
 		<thead>
 			<tr class="bg-primary text-primary-foreground">
@@ -118,9 +126,10 @@
 								{#if r.waits?.[i] != null}<span class="block font-sans text-xs font-bold">Wait {fmt(r.waits[i]!)}</span>{/if}
 {/if}
 								{:else}
-								<span>{v ?? '—'}</span>
-								<!-- live board: check in (station read) and check out (marshal OUT tap) at each checkpoint -->
-								{#if course[i].kind === 'checkpoint' && r.at[i] !== null}
+								<!-- live board: at a checkpoint the big time is the time spent there (check in to check out), and so at the start once it has an OUT -->
+								{@const stay = course[i].kind === 'checkpoint' || (isStart(i) && r.dwell?.[i] != null)}
+								<span>{stay ? (r.dwell?.[i] != null ? fmt(r.dwell[i]!) : '—') : (v ?? '—')}</span>
+								{#if stay && r.at[i] !== null}
 								<span class="grid grid-cols-[auto_auto] justify-start gap-x-2 font-sans {big ? 'text-base' : 'text-xs'} font-normal text-muted-foreground">
 									<span>{compact ? 'In' : 'Check in'}</span><span>{clock(r.at[i]!)}</span>
 									<span>{compact ? 'Out' : 'Check out'}</span><span>{r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</span>
@@ -184,3 +193,14 @@
 		</div>
 	</div>
 {/if}
+
+<style>
+	.bar {
+		scrollbar-width: thin;
+		scrollbar-color: transparent transparent;
+		transition: scrollbar-color 0.3s;
+	}
+	.bar.scrolling {
+		scrollbar-color: color-mix(in oklab, currentColor 35%, transparent) transparent;
+	}
+</style>
