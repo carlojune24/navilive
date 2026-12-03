@@ -27,14 +27,15 @@ export function route(course: number[], isStart: (stationId: number) => boolean)
 
 /**
  * Whether it is this station's turn for a runner: the first station once the gun has fired, every later one once the
- * station before it (on this runner's own route) has tapped them OUT. `outs` is bib -> (station id -> OUT time).
+ * station before it (on this runner's own route) has handed them on: tagged them IN there, or tapped them OUT at a Start.
+ * `handed` is bib -> (station id -> that time).
  * `startReleased`: the organizer sent the whole wave on from a Start that has IN and OUT, so it counts as the Start OUT
  * of every runner in it (the route then begins with the Start station).
  */
-export function upNext(bib: string, stationId: number, r: number[], outs: Map<string, Map<number, number>>, gunFired: boolean, startReleased = false) {
+export function upNext(bib: string, stationId: number, r: number[], handed: Map<string, Map<number, number>>, gunFired: boolean, startReleased = false) {
 	const i = r.indexOf(stationId);
 	if (i === -1) return false;
-	return i === 0 ? gunFired : !!outs.get(bib)?.has(r[i - 1]) || (i === 1 && startReleased);
+	return i === 0 ? gunFired : !!handed.get(bib)?.has(r[i - 1]) || (i === 1 && startReleased);
 }
 
 /**
@@ -43,10 +44,15 @@ export function upNext(bib: string, stationId: number, r: number[], outs: Map<st
  */
 export const released = (startInOut: boolean, g: { gun_ms?: number | null; out_ms?: number | null } | null | undefined) => (startInOut ? g?.out_ms : g?.gun_ms) != null;
 
-/** OUTs a board has that the one before did not: (bib, station) rows whose out_at went from none to a time. */
-export function outsGained(prev: { bib: string; station_id: number; out_at?: number | null }[], next: { bib: string; station_id: number; out_at?: number | null }[]) {
-	const had = new Set(prev.filter((t) => t.out_at != null).map((t) => `${t.bib}|${t.station_id}`));
-	return next.filter((t) => t.out_at != null && !had.has(`${t.bib}|${t.station_id}`)).map((t) => ({ bib: t.bib, station_id: t.station_id }));
+type Handed = { bib: string; station_id: number; at?: number | null; out_at?: number | null };
+/**
+ * Hand-offs a board has that the one before did not: a runner newly tagged IN (any arrival) at a station, or newly
+ * tapped OUT at a Start, which has no IN tap of its own (the admin START is its IN).
+ */
+export function handedGained(prev: Handed[], next: Handed[], isStart: (stationId: number) => boolean) {
+	const when = (t: Handed) => (isStart(t.station_id) ? t.out_at : t.at);
+	const had = new Set(prev.filter((t) => when(t) != null).map((t) => `${t.bib}|${t.station_id}`));
+	return next.filter((t) => when(t) != null && !had.has(`${t.bib}|${t.station_id}`)).map((t) => ({ bib: t.bib, station_id: t.station_id }));
 }
 
 /** bib -> (station id -> earliest read), from the flat rows /board returns. */

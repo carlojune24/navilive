@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyLocal, batchState, released, outsGained, route, upNext, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
+import { applyLocal, batchState, released, handedGained, route, upNext, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
 import { defaultCourse } from './progress';
 import { parseHeartbeat } from './heartbeat';
 
@@ -246,12 +246,19 @@ describe('hand-off along the course', () => {
 	it('a station not on the route is never up next', () => {
 		expect(upNext('A', 1, r, outs(), true)).toBe(false);
 	});
-	it('outsGained finds only OUTs that are new', () => {
-		const before = [{ bib: 'A', station_id: 2, out_at: 10 }, { bib: 'B', station_id: 2, out_at: null }, { bib: 'C', station_id: 2 }];
-		const after = [{ bib: 'A', station_id: 2, out_at: 10 }, { bib: 'B', station_id: 2, out_at: 20 }, { bib: 'C', station_id: 2 }, { bib: 'D', station_id: 3, out_at: 30 }];
-		expect(outsGained(before, after)).toEqual([{ bib: 'B', station_id: 2 }, { bib: 'D', station_id: 3 }]);
-		expect(outsGained(after, after)).toEqual([]);
-		expect(outsGained(after, before)).toEqual([]);
+	it('handedGained: a new IN at a checkpoint, a new OUT at the Start (station 1), not an OUT at a checkpoint', () => {
+		const isStart = (id: number) => id === 1;
+		const before = [{ bib: 'A', station_id: 2, at: 10 }, { bib: 'B', station_id: 2, at: null }, { bib: 'E', station_id: 1, out_at: null }];
+		const after = [
+			{ bib: 'A', station_id: 2, at: 10, out_at: 15 }, // only an OUT is new at a checkpoint
+			{ bib: 'B', station_id: 2, at: 20 },
+			{ bib: 'D', station_id: 3, at: 30 },
+			{ bib: 'E', station_id: 1, out_at: 40 },
+			{ bib: 'F', station_id: 1, at: 50 } // a read at the Start is not a hand-off
+		];
+		expect(handedGained(before, after, isStart)).toEqual([{ bib: 'B', station_id: 2 }, { bib: 'D', station_id: 3 }, { bib: 'E', station_id: 1 }]);
+		expect(handedGained(after, after, isStart)).toEqual([]);
+		expect(handedGained(after, before, isStart)).toEqual([]);
 	});
 });
 

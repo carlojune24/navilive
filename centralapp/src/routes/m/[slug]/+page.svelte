@@ -6,7 +6,7 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { applyLocal, gunsOf, marshalBeat, newlyStarted, outsGained, parseWaitCfg, released, route, runnerState, seenBy, undoLocked, upNext, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
+	import { applyLocal, gunsOf, marshalBeat, newlyStarted, handedGained, parseWaitCfg, released, route, runnerState, seenBy, undoLocked, upNext, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
 	import { applyPatch, boardIsStale, changeNotes, patchVerdict, type Patch } from '$lib/boardDelta';
 	import { defaultCourse } from '$lib/progress';
 	import { hms, phTime } from '$lib/time';
@@ -49,7 +49,7 @@
 	// the bottom bar: who is on the way (IN), who is at the station now (OUT), who is done here, everyone
 	type View = 'incoming' | 'here' | 'done' | 'all';
 	const TABS: { id: View; label: string; icon: string; hint: string; empty: string }[] = [
-		{ id: 'incoming', label: 'IN', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. Runners appear when the gun fires (first station) or the station before taps them OUT.' },
+		{ id: 'incoming', label: 'IN', icon: '▶', hint: 'Tap when they ARRIVE → WAIT starts · tap again when they go IN', empty: 'Nobody on the way. Runners appear when the gun fires (first station) or the station before tags them IN.' },
 		{ id: 'here', label: 'OUT', icon: '●', hint: 'Tap a runner when they LEAVE → OUT', empty: 'Nobody is IN here.' },
 		{ id: 'done', label: 'Done', icon: '✓', hint: 'Checked out. Tap Undo if it was a mistake.', empty: 'Nobody is done here yet.' },
 		{ id: 'all', label: 'All', icon: '≡', hint: 'Every runner. Tap to tag IN, tap again for OUT.', empty: 'No runners.' }
@@ -128,6 +128,15 @@
 	};
 	const seen = $derived(overlay('at', ['in', 'wait'])); // arrival: IN or WAIT, and every other read (RFID, station laptop, admin)
 	const outs = $derived(overlay('out_at', ['out']));
+	// handed on from a station: tagged IN there (the next station may take them before any OUT), or OUT at a Start
+	const handed = $derived.by(() => {
+		const m = new Map<string, Map<number, number>>();
+		for (const [src, keep] of [[seen, false], [outs, true]] as const)
+			for (const [bib, at] of src)
+				for (const [id, t] of at)
+					if (startIds.has(id) === keep) (m.get(bib) ?? m.set(bib, new Map()).get(bib)!).set(id, t);
+		return m;
+	});
 	const waits = $derived(overlay('wait_at', ['wait'])); // a marshal WAIT: queued at the station
 	const ins = $derived(overlay('in_at', ['in'])); // went in (after a WAIT, the tap that ended it)
 	const waitCfg = $derived(parseWaitCfg(board?.waitCfg ?? null));
@@ -181,9 +190,9 @@
 	/** Which bottom-bar list a runner belongs to now. A missed runner is done, but can still be tapped IN from Done. */
 	const inView = (p: Person, v: View) => {
 		const ph = phase(p);
-		// a runner is listed here once it is this station's turn: the gun for the first station, the OUT at the station before for the rest.
+		// a runner is listed here once it is this station's turn: the gun for the first station, the IN at the station before for the rest (OUT at a Start).
 		// Everyone else stays under All and search, so an unexpected arrival can still be tagged
-		if (v === 'incoming') return ph === 'queued' || ((ph === 'waiting' || ph === 'incoming') && stationId !== null && upNext(p.bib, stationId, routeOfCat(p.category_id), outs, groupGun(p.category_id, p.batch_id) !== null, board?.startInOut && sentOn(p)));
+		if (v === 'incoming') return ph === 'queued' || ((ph === 'waiting' || ph === 'incoming') && stationId !== null && upNext(p.bib, stationId, routeOfCat(p.category_id), handed, groupGun(p.category_id, p.batch_id) !== null, board?.startInOut && sentOn(p)));
 		if (v === 'here') return ph === 'in';
 		if (v === 'done') return ph === 'out' || ph === 'left' || ph === 'missed';
 		return true;
@@ -642,7 +651,7 @@
 	function handoff(prevTagged: Tagged[], nextTagged: Tagged[]) {
 		if (stationId === null || !board) return;
 		const groups = new Map<string, { label: string; bibs: string[] }>();
-		for (const o of outsGained(prevTagged, nextTagged)) {
+		for (const o of handedGained(prevTagged, nextTagged, (id) => startIds.has(id))) {
 			const p = board.participants.find((x) => x.bib === o.bib);
 			if (!p) continue;
 			const r = routeOfCat(p.category_id);
