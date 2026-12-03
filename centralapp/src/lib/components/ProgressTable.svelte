@@ -129,12 +129,6 @@
 								<!-- live board: at a checkpoint the big time is the time spent there (check in to check out), and so at the start once it has an OUT -->
 								{@const stay = course[i].kind === 'checkpoint' || (isStart(i) && r.dwell?.[i] != null)}
 								<span>{stay ? (r.dwell?.[i] != null ? fmt(r.dwell[i]!) : '—') : (v ?? '—')}</span>
-								{#if stay && r.at[i] !== null}
-								<span class="grid grid-cols-[auto_auto] justify-start gap-x-2 font-sans {big ? 'text-base' : 'text-xs'} font-normal text-muted-foreground">
-									<span>{compact ? 'In' : 'Check in'}</span><span>{clock(r.at[i]!)}</span>
-									<span>{compact ? 'Out' : 'Check out'}</span><span>{r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</span>
-								</span>
-								{/if}
 								{/if}
 								{#if !compact && !flags}
 								<!-- the read time as the station recorded it; the first line is the race time since the start -->
@@ -180,7 +174,7 @@
 		</tbody>
 	</table>
 </div>
-<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : "Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap."}</p>
+<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : 'Station times are the time spent at each station, from check in to check out.'}</p>
 {#if pages > 1}
 	<div class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-border/15 px-4 py-2 font-bold uppercase">
 		<span>{at * pageSize + 1}–{Math.min(rows.length, (at + 1) * pageSize)} of {rows.length}</span>
