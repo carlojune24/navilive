@@ -33,8 +33,8 @@ export async function loadResults(slug: string, mode: Mode, opts: { includeHidde
 }
 
 async function compute(slug: string, mode: Mode, opts: { includeHiddenAwards?: boolean }) {
-	const [ev] = await q<{ id: number; name: string; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; finish_in_out: boolean }>(
-		'select id, name, award_places, age_brackets, award_exclusive, award_config, finish_in_out from events where slug=$1',
+	const [ev] = await q<{ id: number; name: string; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; finish_in_out: boolean; backdrop: string | null; bg_v: number | null }>(
+		'select id, name, award_places, age_brackets, award_exclusive, award_config, finish_in_out, backdrop, (select (extract(epoch from b.updated_at)*1000)::float8 from event_champions_bg b where b.event_id=events.id) as bg_v from events where slug=$1',
 		[slug]
 	);
 	if (!ev) return null;
@@ -75,6 +75,8 @@ async function compute(slug: string, mode: Mode, opts: { includeHiddenAwards?: b
 		serverMs: Date.now(), // lets a browser with a wrong clock still run the race clock correctly
 		lastReadAgoMs: last[0]?.ago === null || last[0]?.ago === undefined ? null : Math.round(Number(last[0].ago)),
 		awardsHidden: !cfg.reveal && !opts.includeHiddenAwards,
+		// the background picture's version when the board shows the picture, null = the looping video (in the payload so a change shows without a reload)
+		bg: ev.backdrop !== 'video' && ev.bg_v ? ev.bg_v : null,
 		// for the board's per-category batch toggle on the Progress view
 		batches: batches.map((b) => ({ id: b.id, name: b.name, category_id: b.category_id })),
 		finishLine: finishers,

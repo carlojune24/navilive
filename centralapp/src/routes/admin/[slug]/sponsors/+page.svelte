@@ -53,6 +53,7 @@
 	let bgInput = $state<HTMLInputElement>();
 	let bgBusy = $state(false);
 	let bgMsg = $state('');
+	const showImage = $derived(data.event.backdrop !== 'video' && !!data.championsBg); // null = the picture once one is uploaded
 	async function uploadBg(e: Event & { currentTarget: HTMLInputElement }) {
 		const file = e.currentTarget.files?.[0];
 		e.currentTarget.value = '';
@@ -135,8 +136,12 @@
 	{/each}
 
 	<section class="space-y-3 border-2 border-border bg-card p-4">
-		<h2 class="font-display text-3xl font-black uppercase">Champions background</h2>
-		<p class="text-sm text-muted-foreground">The picture behind the full-screen Champions podium (Live board › Awards › the full-screen button on an award). A wide picture (16:9) fills a TV best. It is darkened a little so the names stay readable. Without one, a moving dark red backdrop is used.</p>
+		<h2 class="font-display text-3xl font-black uppercase">Background</h2>
+		<p class="text-sm text-muted-foreground">What shows behind the live board (every view) and the full-screen Champions podium: the looping video, or a picture you upload. A wide picture (16:9) fills a TV best. It is darkened a little so the names stay readable.</p>
+		<form method="POST" action="?/backdrop" use:enhance class="flex flex-wrap gap-4" onchange={(e) => (e.currentTarget as HTMLFormElement).requestSubmit()}>
+			<label class="flex items-center gap-2 font-bold"><input type="radio" name="backdrop" value="video" checked={!showImage} class="size-5" /> Video loop</label>
+			<label class="flex items-center gap-2 font-bold {data.championsBg ? '' : 'opacity-50'}"><input type="radio" name="backdrop" value="image" checked={showImage} disabled={!data.championsBg} class="size-5" /> Background image{data.championsBg ? '' : ' (upload one first)'}</label>
+		</form>
 		{#if data.championsBg}
 			<img src="/e/{data.event.slug}/champions-bg?v={data.championsBg}" alt="Champions background" class="aspect-video w-full max-w-xl border-2 border-border object-cover" />
 		{/if}

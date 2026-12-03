@@ -6,7 +6,7 @@ import { cleanUrl, kindOf, type LogoKind } from '$lib/sponsors';
 // Admin only (the /admin hook). Sponsor logos are shown in the live board's footer; organizer and partner logos and the
 // Champions background on the full-screen Champions podium.
 async function ev(slug: string) {
-	const [e] = await q<{ id: number; name: string; slug: string }>('select id, name, slug from events where slug=$1', [slug]);
+	const [e] = await q<{ id: number; name: string; slug: string; backdrop: string | null }>('select id, name, slug, backdrop from events where slug=$1', [slug]);
 	if (!e) error(404, 'Event not found');
 	return e;
 }
@@ -88,6 +88,15 @@ export const actions = {
 		);
 		await notify(e.id);
 		return { background: true };
+	},
+	// what the live board and the Champions podium show behind them: the looping video or the uploaded picture
+	backdrop: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const v = (await request.formData()).get('backdrop');
+		if (v !== 'video' && v !== 'image') return fail(400, { error: 'Choose video or image.' });
+		await q('update events set backdrop=$2 where id=$1', [e.id, v]);
+		await notify(e.id);
+		return { backdrop: v };
 	},
 	removeBackground: async ({ params }) => {
 		const e = await ev(params.slug);

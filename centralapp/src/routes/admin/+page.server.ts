@@ -94,8 +94,8 @@ export const actions = {
 			await c.query('begin');
 			// the old and the new rows are matched by their unique keys: category name, station name, bib
 			const ev = await c.query(
-				`insert into events(name, slug, date, api_key_hash, api_key, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size, start_in_out, finish_in_out, gpx, gpx_name)
-				 select $2, $3, $4, $5, $6, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size, start_in_out, finish_in_out, gpx, gpx_name from events where id=$1 returning id`,
+				`insert into events(name, slug, date, api_key_hash, api_key, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size, start_in_out, finish_in_out, backdrop, gpx, gpx_name)
+				 select $2, $3, $4, $5, $6, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size, start_in_out, finish_in_out, backdrop, gpx, gpx_name from events where id=$1 returning id`,
 				[src, name, s.slug, date, hashKey(key), key]
 			);
 			const to = ev.rows[0].id;

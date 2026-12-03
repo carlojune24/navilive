@@ -18,7 +18,7 @@
 
 	let { data } = $props();
 
-	type Payload = { event: string; mode: Mode; serverMs: number; lastReadAgoMs: number | null; awardsHidden?: boolean; batches: { id: number; name: string; category_id: number }[]; batchOf: Record<string, number>; categories: Cat[]; finishLine?: FinishLineRow[] };
+	type Payload = { event: string; mode: Mode; serverMs: number; lastReadAgoMs: number | null; awardsHidden?: boolean; bg?: number | null; batches: { id: number; name: string; category_id: number }[]; batchOf: Record<string, number>; categories: Cat[]; finishLine?: FinishLineRow[] };
 
 	let res = $state<Payload>(data.initial);
 	let mode = $state<Mode>(data.initial.mode);
@@ -386,16 +386,21 @@
 
 <!-- with sponsors, a laptop or TV screen is locked to the screen height: only the board scrolls, so the sponsor strip always shows -->
 <div class="chakra theme-{data.theme} flex min-h-screen flex-col p-4 md:p-6 {data.sponsors.length ? 'md:h-screen md:overflow-hidden' : ''}">
-	<!-- the same looping backdrop as the Champions podium, behind every view; the red glows show while it loads or with reduced motion -->
-	<div class="glow fixed inset-0 -z-10 overflow-hidden" aria-hidden="true"><span class="b1"></span><span class="b2"></span><span class="b3"></span></div>
-	<video class="loop fixed inset-0 -z-10 size-full object-cover" src="/champions-loop.webm" autoplay muted loop playsinline disablepictureinpicture aria-hidden="true"></video>
+	<!-- the same backdrop as the Champions podium, behind every view (Admin > Sponsors & organizers > Background): the uploaded picture,
+	     or the looping video with the red glows showing while it loads or with reduced motion -->
+	{#if res.bg}
+		<div class="fixed inset-0 -z-10 bg-cover bg-center" style="background-image: linear-gradient(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.55)), url(/e/{data.slug}/champions-bg?v={res.bg})" aria-hidden="true"></div>
+	{:else}
+		<div class="glow fixed inset-0 -z-10 overflow-hidden" aria-hidden="true"><span class="b1"></span><span class="b2"></span><span class="b3"></span></div>
+		<video class="loop fixed inset-0 -z-10 size-full object-cover" src="/champions-loop.webm" autoplay muted loop playsinline disablepictureinpicture aria-hidden="true"></video>
+	{/if}
 	{#if podium && cat}
 		<!-- full-screen Champions podium for one award (2nd · 1st · 3rd only). Its own dark red look whatever the board theme:
 		     a slowly moving red backdrop (or the organizer's Champions background), partner logos top left, organizer logos
 		     top center, timing logos top right (Admin > Sponsors & organizers). -->
 		<div bind:this={podiumEl} class="champs fixed inset-0 z-50 flex flex-col overflow-auto text-white" role="dialog" aria-modal="true" aria-label="{cat.name} {podium.name} champions">
-			{#if data.championsBg}
-				<div class="absolute inset-0 -z-10 bg-cover bg-center" style="background-image: linear-gradient(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.55)), url(/e/{data.slug}/champions-bg?v={data.championsBg})"></div>
+			{#if res.bg}
+				<div class="absolute inset-0 -z-10 bg-cover bg-center" style="background-image: linear-gradient(rgb(0 0 0 / 0.35), rgb(0 0 0 / 0.55)), url(/e/{data.slug}/champions-bg?v={res.bg})"></div>
 			{:else}
 				<!-- the looping backdrop video (static/champions-loop.webm, VP9, no sound); the drifting CSS glows show underneath while it loads,
 				     and instead of it where the browser cannot play WebM or the viewer asked for reduced motion -->
