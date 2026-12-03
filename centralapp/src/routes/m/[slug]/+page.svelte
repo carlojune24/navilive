@@ -16,6 +16,7 @@
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 	import { Toaster } from '$lib/components/ui/sonner/index.js';
 	import { toast } from 'svelte-sonner';
+	import { dropQueue, exportRows, loadLocal, mineKeyOf, nextQ, parseImport, saveBoard as saveBoardLocal, saveMany, saveMine, saveTap, type Backup, type Queued } from '$lib/marshalStore';
 
 	type Station = { id: number; name: string; label?: string; kind: string; ord: number };
 	const shown = (s: Station) => (s.label ? `${s.name} (${s.label})` : s.name);
@@ -27,17 +28,13 @@
 	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[]; waitCfg?: WaitCfg; cursor?: string }; // cursor: the last patch this board includes
 	type Kind = 'in' | 'out' | 'wait'; // the three marshal taps
 	// out: the second tap at a station (check out); the first is the IN
-	type Queued = { bib: string; tag: string; read_at_ms: number; station: string; voided: boolean; by?: string; out?: boolean; wait?: boolean };
 
-	const slug = page.params.slug;
+	const slug = page.params.slug as string; // the route always has one
 	const K_KEY = `nv.m.key.${slug}`;
 	const K_STATION = `nv.m.station.${slug}`;
-	const K_QUEUE = `nv.m.q.${slug}`;
 	const K_DEVICE = 'nv.m.device';
 	const K_NAME = 'nv.m.name';
 	const K_SOUND = `nv.m.sound.${slug}`;
-	const K_MINE = `nv.m.mine.${slug}`;
-	const K_BOARD = `nv.m.board.${slug}`; // the last board, so the page opens at once, and with no signal
 	const BEAT_MS = 10_000; // the admin shows a phone as online for 15 s after a beat
 
 	let key = $state('');
@@ -358,12 +355,15 @@
 		}
 	}
 
-	// shortcut: `mine` is kept for the whole event so Undo always works, and is re-serialised on every
-	// tap. Past a few thousand taps on one phone, write the entries individually instead.
-	const save = () => {
-		localStorage.setItem(K_QUEUE, JSON.stringify(queue));
-		localStorage.setItem(K_MINE, JSON.stringify(mine));
-	};
+	// taps are kept on the phone in IndexedDB, one record per tap (see marshalStore). If it will not take them the page
+	// still works and still sends, but a reload would lose what is not sent yet: say so once
+	let saveWarned = false;
+	const keep = (saved: Promise<boolean> | boolean) =>
+		void Promise.resolve(saved).then((ok) => {
+			if (ok || saveWarned) return;
+			saveWarned = true;
+			toast.error('This phone cannot save taps. Keep this page open until they send, or use Menu → Export taps.', { duration: 15000 });
+		});
 	const clock = phTime;
 
 	// a phone handed to another marshal: taps already made keep the old name, new ones carry the new one
@@ -430,17 +430,22 @@
 		else commitTap(p, 'wait');
 	}
 
-	function commitTap(p: Person, k: Kind) {
-		if (!station) return;
+	// a tap is confirmed (card moves, toast, sound) only once IndexedDB has it on disk: whatever the marshal saw confirmed survives
+	// the phone being killed right after. The wait is a few ms; a second tap on the same runner and kind meanwhile is ignored
+	const saving = new Set<string>();
+	async function commitTap(p: Person, k: Kind) {
+		if (!station || saving.has(mineKey(p, k))) return;
 		const waitedFrom = k === 'in' ? waitingSince(p) : null;
 		// keep every card on screen where it is until the marshal stops tapping
 		if (!searching) stay = { view, bibs: new Set(rows.map((r) => r.bib)) };
 		lastTapAt = Date.now() + offset;
 		// the device's own corrected clock, captured now: a tap that syncs an hour late keeps this time
-		const qd: Queued = { bib: p.bib, tag: (p.tag || `BIB-${p.bib}`).toUpperCase(), read_at_ms: Math.round(Date.now() + offset), station: station.name, voided: false, by: name, out: k === 'out', wait: k === 'wait' };
+		const qd: Queued = { bib: p.bib, tag: (p.tag || `BIB-${p.bib}`).toUpperCase(), read_at_ms: Math.round(Date.now() + offset), station: station.name, voided: false, by: name, out: k === 'out', wait: k === 'wait', q: nextQ() };
+		saving.add(mineKey(p, k));
+		keep(await saveTap(slug, qd, mineKey(p, k)));
+		saving.delete(mineKey(p, k));
 		mine = { ...mine, [mineKey(p, k)]: qd };
 		queue = [...queue, qd];
-		save();
 		void flush();
 		feedback(k === 'out');
 		const credit = waitedFrom !== null ? waitCredit(waitedFrom, qd.read_at_ms, waitCfg) : 0;
@@ -478,14 +483,50 @@
 		ask = { title: `Undo ${LABEL[k]}?`, body: `Undo the ${LABEL[k]} tag for ${who(p)}?`, action: `Undo ${LABEL[k]}`, run: () => commitUndo(p, prev, k) };
 	}
 
-	function commitUndo(p: Person, prev: Queued, k: Kind) {
+	async function commitUndo(p: Person, prev: Queued, k: Kind) {
+		if (saving.has(mineKey(p, k))) return;
 		// the same tag+time+device re-sent as voided: the ingest upsert flips the existing row
-		const qd = { ...prev, voided: true };
+		const qd = { ...prev, voided: true, q: nextQ() };
+		saving.add(mineKey(p, k));
+		keep(await saveTap(slug, qd, mineKey(p, k)));
+		saving.delete(mineKey(p, k));
 		mine = { ...mine, [mineKey(p, k)]: qd };
 		queue = [...queue, qd];
-		save();
 		void flush();
 		toast(`Undid ${LABEL[k]} for ${who(p)}`);
+	}
+
+	// by-hand copy of this phone's taps, for when sync is not working: Export saves a file, Import reads one back (this phone or
+	// another). The server dedupes on device + tag + stamp, so importing taps it already has adds nothing
+	let importInput: HTMLInputElement;
+	function exportTaps() {
+		const file: Backup = { v: 1, slug, exported_at: Date.now(), reads: exportRows(queue, mine, deviceId) };
+		const a = document.createElement('a');
+		a.href = URL.createObjectURL(new Blob([JSON.stringify(file)], { type: 'application/json' }));
+		a.download = `marshal-${slug}-${(name || deviceId).replace(/[^\w-]+/g, '_')}-${new Date().toISOString().slice(0, 19).replace(/\D/g, '')}.json`;
+		a.click();
+		setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+		toast(`Exported ${file.reads.length} taps`);
+		menuOpen = false;
+	}
+
+	async function importTaps(e: Event) {
+		const input = e.currentTarget as HTMLInputElement;
+		const f = input.files?.[0];
+		input.value = '';
+		if (!f) return;
+		const r = parseImport(await f.text(), slug, queue, mine, deviceId);
+		if (!r.rows) return void bad(r.error ?? 'Could not read that file.');
+		// each tap also becomes this phone's own, unless it already holds a newer tap for that runner
+		const added = r.rows.map((t) => ({ ...t, q: nextQ() }));
+		const next = { ...mine };
+		for (const t of added) if ((next[mineKeyOf(t)]?.read_at_ms ?? 0) <= t.read_at_ms) next[mineKeyOf(t)] = t;
+		queue = [...queue, ...added];
+		mine = next;
+		keep(saveMany(slug, added, Object.fromEntries(added.map((t) => [mineKeyOf(t), next[mineKeyOf(t)]]))));
+		void flush();
+		menuOpen = false;
+		toast.success(`Imported ${added.length} taps${r.same ? ` · ${r.same} already here` : ''}${r.bad ? ` · ${r.bad} skipped` : ''}`);
 	}
 
 	function alertLocked(p: Person) {
@@ -511,7 +552,7 @@
 			const res = await fetch(`/api/events/${slug}/reads`, {
 				method: 'POST',
 				headers: { 'content-type': 'application/json', authorization: `Bearer ${key}` },
-				body: JSON.stringify({ reads: batch.map((r) => ({ tag: r.tag, bib: r.bib, station: r.station, read_at_ms: r.read_at_ms, device_id: r.by || deviceId, voided: r.voided, server_time: true, out: r.out === true, wait: r.wait === true })) })
+				body: JSON.stringify({ reads: batch.map((r) => ({ tag: r.tag, bib: r.bib, station: r.station, read_at_ms: r.read_at_ms, device_id: r.dev || r.by || deviceId, voided: r.voided, server_time: true, out: r.out === true, wait: r.wait === true })) })
 			});
 			if (res.status === 401) return badKey('That link is no longer valid. Ask the organizer for a new one.');
 			if (!res.ok) {
@@ -524,7 +565,7 @@
 				const r = batch[i];
 				const p = board?.participants.find((x) => x.bib === r.bib);
 				const k = Object.keys(mine).find((k) => mine[k].bib === r.bib && mine[k].read_at_ms === r.read_at_ms && mine[k].tag === r.tag);
-				if (k) (mine = { ...mine, [k]: { ...mine[k], voided: false } }), save();
+				if (k) (mine = { ...mine, [k]: { ...mine[k], voided: false } }), keep(saveMine(slug, k, { ...mine[k] }));
 				// an IN undo is also refused while its OUT stands (another phone's OUT, say): that needs a different hint
 				if (p && !r.out && r.station === station?.name && outs.get(r.bib)?.has(station.id)) bad(`${r.bib} is checked OUT. Undo the OUT first.`);
 				// a WAIT undo is refused while the IN that ended it stands
@@ -535,7 +576,7 @@
 			// drop only what the server counted, exactly as the station app does
 			if (out.received === batch.length) {
 				queue = queue.slice(batch.length);
-				save();
+				keep(dropQueue(slug, batch));
 			}
 			online = true;
 		} catch {
@@ -551,11 +592,8 @@
 	function saveBoard() {
 		if (!board) return;
 		boardSavedAt = Date.now();
-		try {
-			localStorage.setItem(K_BOARD, JSON.stringify({ board, offset }));
-		} catch {
-			/* storage full: the page still works, it just cannot reopen offline */
-		}
+		// storage full or no IndexedDB: the page still works, it just cannot reopen offline
+		void saveBoardLocal(slug, { board: $state.snapshot(board), offset });
 	}
 
 	// one toast however many guns went at once: "DUO Wave 4, 5 is GO"
@@ -764,29 +802,20 @@
 		key = fromUrl ?? localStorage.getItem(K_KEY) ?? '';
 		name = localStorage.getItem(K_NAME) ?? '';
 		stationId = Number(localStorage.getItem(K_STATION)) || null;
-		try {
-			queue = JSON.parse(localStorage.getItem(K_QUEUE) ?? '[]');
-		} catch {
-			queue = [];
-		}
-		try {
-			// the taps this device made earlier, so a reload still offers Undo on each of them
-			mine = JSON.parse(localStorage.getItem(K_MINE) ?? '{}');
-		} catch {
-			mine = {};
-		}
 		sound = localStorage.getItem(K_SOUND) !== '0';
 		online = navigator.onLine;
-		try {
-			// the last board this phone saw: the runners show at once, and with no signal at all after a reload.
-			// prevGuns stays null, so guns fired since then are not announced as new
-			const cached = JSON.parse(localStorage.getItem(K_BOARD) ?? 'null');
-			if (cached?.board) (board = cached.board), (offset = cached.offset ?? 0);
-		} catch {
-			/* nothing usable stored */
-		}
-		void load();
-		void flush();
+		// the taps this phone made earlier (a reload still offers Undo on each), the ones not sent yet, and the last board it saw:
+		// the runners show at once, and with no signal at all after a reload. prevGuns stays null, so guns fired since then are
+		// not announced as new. IndexedDB answers a moment after the first paint, so the first fetch and send wait for it
+		void navigator.storage?.persist?.().catch(() => {}); // asks the browser not to clear the saved taps when space runs low
+		void loadLocal(slug).then((saved) => {
+			queue = [...saved.queue, ...queue];
+			mine = { ...saved.mine, ...mine };
+			if (saved.board && !board) (board = saved.board.board as Board), (offset = saved.board.offset ?? 0);
+			if (!saved.ok) keep(false);
+			void load();
+			void flush();
+		});
 		void beat();
 		void keepAwake();
 		const live = new AbortController();
@@ -1073,6 +1102,9 @@
 			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={changeName}>Change name</Button>
 			{#if canFull}<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={toggleFull}>{isFull ? 'Exit fullscreen' : 'Fullscreen'}</Button>{/if}
 			{#if installEvt}<Button class="h-12 font-bold uppercase" onclick={install}>Install as app</Button>{/if}
+			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={exportTaps}>Export taps</Button>
+			<Button variant="outline" class="h-12 border-2 font-bold uppercase" onclick={() => importInput.click()}>Import taps</Button>
+			<input bind:this={importInput} type="file" accept=".json,application/json" class="hidden" onchange={importTaps} />
 		</div>
 		{#if iosBrowser}
 			<p class="border-2 border-border p-3 text-sm"><b class="uppercase">Full screen on iPhone/iPad:</b> tap Share <span aria-hidden="true">&#x2191;&#xFE0E;</span> &rarr; <b>Add to Home Screen</b>, then open <b>Marshal</b> from your Home Screen.</p>
