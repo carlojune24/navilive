@@ -18,11 +18,11 @@ import { buildTrack, isTrack, type RawPoint, type Track } from '$lib/gpx';
 import { SERVICE_KEYS } from '$lib/services';
 import { defaultCourse } from '$lib/progress';
 import { PUBLIC_URL } from '$app/env/private';
-import { clearBatch, deleteWave, importSchedule, newBatch, setWaveRelease, startBatch } from '$lib/server/batches';
+import { clearBatch, deleteWave, importSchedule, newBatch, setWaveRelease, startBatch, startOutBatch } from '$lib/server/batches';
 
 async function ev(slug: string) {
-	const [e] = await q<{ id: number; name: string; slug: string; published: boolean; api_key: string | null; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; live_start: boolean; roll_size: number }>(
-		'select id, name, slug, published, api_key, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size from events where slug=$1',
+	const [e] = await q<{ id: number; name: string; slug: string; published: boolean; api_key: string | null; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; live_start: boolean; roll_size: number; start_in_out: boolean; finish_in_out: boolean }>(
+		'select id, name, slug, published, api_key, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size, start_in_out, finish_in_out from events where slug=$1',
 		[slug]
 	);
 	if (!e) error(404, 'Event not found');
@@ -45,9 +45,9 @@ const id = async (request: Request) => Number((await request.formData()).get('id
 export const load = async ({ params, url }) => {
 	const e = await ev(params.slug);
 	const [categories, archived, batches, participants, stations, reads] = await Promise.all([
-		q('select c.id, c.name, c.sort, c.gun_ms, c.rank_by, c.release, count(p.id)::int as n from categories c left join participants p on p.category_id=c.id where c.event_id=$1 and c.archived_at is null group by c.id order by c.sort, c.name', [e.id]),
+		q('select c.id, c.name, c.sort, c.gun_ms, c.out_ms, c.rank_by, c.release, count(p.id)::int as n from categories c left join participants p on p.category_id=c.id where c.event_id=$1 and c.archived_at is null group by c.id order by c.sort, c.name', [e.id]),
 		q('select id, name from categories where event_id=$1 and archived_at is not null order by sort, name', [e.id]),
-		q('select b.id, b.category_id, b.name, b.gun_ms, b.release, b.shared, count(p.id)::int as n from batches b join categories c on c.id=b.category_id left join participants p on p.batch_id=b.id where c.event_id=$1 group by b.id order by b.category_id, (case when b.name ~ \'^[0-9]+$\' then b.name::int end), b.name', [e.id]),
+		q('select b.id, b.category_id, b.name, b.gun_ms, b.out_ms, b.release, b.shared, count(p.id)::int as n from batches b join categories c on c.id=b.category_id left join participants p on p.batch_id=b.id where c.event_id=$1 group by b.id order by b.category_id, (case when b.name ~ \'^[0-9]+$\' then b.name::int end), b.name', [e.id]),
 		q('select p.id, p.bib, p.name, p.tag, p.gender, p.age, p.category_id, p.batch_id, p.penalty_ms::float8 as penalty_ms, p.penalty_note, p.wait_ms::float8 as wait_ms, p.wait_note, p.release, c.name as category, (select (extract(epoch from ph.updated_at)*1000)::bigint from participant_photos ph where ph.participant_id=p.id) as photo, (select coalesce(json_agg(json_build_object(\'id\', m.id, \'name\', m.name, \'gender\', m.gender, \'age\', m.age, \'tag\', m.tag) order by m.leg, m.id), \'[]\') from team_members m where m.participant_id=p.id) as members from participants p left join categories c on c.id=p.category_id where p.event_id=$1 order by p.bib', [e.id]),
 		q('select id, name, label, kind, ord, services from stations where event_id=$1 order by ord, id', [e.id]),
 		q(
@@ -102,7 +102,7 @@ export const load = async ({ params, url }) => {
 		[e.id]
 	);
 	const [{ require_station_keys: requireKeys }] = await q<{ require_station_keys: boolean }>('select require_station_keys from events where id=$1', [e.id]);
-	return { readGuns, overrides, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
+	return { readGuns, overrides, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, startInOut: e.start_in_out, finishInOut: e.finish_in_out, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
 };
 
 // blank -> null, a whole number -> it, anything else -> undefined (refused)
@@ -244,6 +244,30 @@ export const actions = {
 		await q("select pg_notify('reads', $1)", [String(e.id)]);
 		return { liveStartSaved: true };
 	},
+	// "Start has IN and OUT": START is the IN, OUT releases the wave to station 1. "Finish has IN and OUT": finished at the Finish OUT
+	setInOut: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const f = await request.formData();
+		await q('update events set start_in_out=$2, finish_in_out=$3 where id=$1', [e.id, f.get('start') === 'on', f.get('finish') === 'on']);
+		await q("select pg_notify('reads', $1)", [String(e.id)]);
+	},
+	// OUT pressed now: only after IN (the gun), first press only. A category OUT also releases every started wave that is not out yet.
+	startOut: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const f = await request.formData();
+		const target = Number(f.get('id'));
+		const ms = Date.now();
+		if (f.get('kind') === 'batch') {
+			if (!(await startOutBatch(e.id, target, ms))) return fail(409, { error: 'That wave has not started, or is already out' });
+			return;
+		}
+		const [c] = await q<{ gun_ms: string | null; out_ms: string | null }>('select gun_ms, out_ms from categories where id=$1 and event_id=$2', [target, e.id]);
+		if (!c) return fail(400, { error: 'Unknown category' });
+		if (c.gun_ms === null || c.out_ms !== null) return fail(409, { error: 'That category has not started, or is already out' });
+		await q('update categories set out_ms=$2 where id=$1', [target, ms]);
+		await q('update batches set out_ms=$2 where category_id=$1 and gun_ms is not null and out_ms is null', [target, ms]);
+		await q("select pg_notify('reads', $1)", [String(e.id)]);
+	},
 	deleteBatch: async ({ request, params }) => {
 		const e = await ev(params.slug);
 		await q('delete from batches where id=$1 and category_id in (select id from categories where event_id=$2)', [await id(request), e.id]);
@@ -284,8 +308,8 @@ export const actions = {
 		const target = Number(f.get('id'));
 		if (f.get('kind') === 'batch') await clearBatch(e.id, target);
 		else {
-			const [c] = await q<{ gun_ms: string | null }>('update categories set gun_ms=null where id=$1 and event_id=$2 returning (select gun_ms from categories where id=$1) as gun_ms', [target, e.id]);
-			if (c?.gun_ms) await q('update batches set gun_ms=null where category_id=$1 and gun_ms=$2', [target, c.gun_ms]);
+			const [c] = await q<{ gun_ms: string | null }>('update categories set gun_ms=null, out_ms=null where id=$1 and event_id=$2 returning (select gun_ms from categories where id=$1) as gun_ms', [target, e.id]);
+			if (c?.gun_ms) await q('update batches set gun_ms=null, out_ms=null where category_id=$1 and gun_ms=$2', [target, c.gun_ms]);
 		}
 		await q("select pg_notify('reads', $1)", [String(e.id)]);
 	},

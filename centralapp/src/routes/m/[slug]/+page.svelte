@@ -6,7 +6,7 @@
 	import { onMount, tick } from 'svelte';
 	import { page } from '$app/state';
 	import { replaceState } from '$app/navigation';
-	import { applyLocal, gunsOf, marshalBeat, newlyStarted, outsGained, parseWaitCfg, route, runnerState, seenBy, undoLocked, upNext, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
+	import { applyLocal, gunsOf, marshalBeat, newlyStarted, outsGained, parseWaitCfg, released, route, runnerState, seenBy, undoLocked, upNext, waitCredit, type Batch, type Person, type WaitCfg } from '$lib/marshal';
 	import { applyPatch, boardIsStale, changeNotes, patchVerdict, type Patch } from '$lib/boardDelta';
 	import { defaultCourse } from '$lib/progress';
 	import { hms, phTime } from '$lib/time';
@@ -20,12 +20,12 @@
 
 	type Station = { id: number; name: string; label?: string; kind: string; ord: number };
 	const shown = (s: Station) => (s.label ? `${s.name} (${s.label})` : s.name);
-	type Category = { id: number; name: string; gun_ms: number | null };
+	type Category = { id: number; name: string; gun_ms: number | null; out_ms?: number | null };
 	type Course = { category_id: number; station_id: number };
 	// at = first IN, out_at = first OUT at that station; either can be null
 	// at = arrival, out_at = first OUT, wait_at = first WAIT, in_at = first IN (after a WAIT, the tap that ended it)
 	type Tagged = { bib: string; station_id: number; at: number | null; out_at: number | null; wait_at?: number | null; in_at?: number | null };
-	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[]; waitCfg?: WaitCfg; cursor?: string }; // cursor: the last patch this board includes
+	type Board = { serverMs: number; stations: Station[]; categories: Category[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: Course[]; waitCfg?: WaitCfg; startInOut?: boolean; cursor?: string }; // cursor: the last patch this board includes
 	type Kind = 'in' | 'out' | 'wait'; // the three marshal taps
 	// out: the second tap at a station (check out); the first is the IN
 
@@ -106,7 +106,11 @@
 	});
 	// the stations a runner is handed to, in order: their course without Start, where nobody marshals (the gun is that hand-off)
 	const startIds = $derived(new Set((board?.stations ?? []).filter((s) => s.kind === 'start').map((s) => s.id)));
-	const routeOfCat = (catId: number | null) => route((catId !== null ? courseOf.get(catId) : null) ?? course, (id) => startIds.has(id));
+	// with IN and OUT at the Start a marshal stands there, so the Start stays the first station of the route
+	const routeOfCat = (catId: number | null) => {
+		const c = (catId !== null ? courseOf.get(catId) : null) ?? course;
+		return board?.startInOut ? c : route(c, (id) => startIds.has(id));
+	};
 	const cats = $derived(board?.categories ?? []);
 	const batchById = $derived(new Map((board?.batches ?? []).map((b) => [b.id, b])));
 	const catById = $derived(new Map(cats.map((c) => [c.id, c])));
@@ -150,7 +154,14 @@
 	/** Where a runner stands at this station. queued: tapped WAIT, not IN yet. out: checked out here. left: IN here and
 	 *  already read further on, so gone without an OUT. missed: read further on, never here. The last three are done here
 	 *  and sit in the Done tab. */
+	// the Start of an event with IN and OUT: the admin's START is the IN, so here a marshal only taps OUT
+	const startHere = $derived(!!board?.startInOut && station?.kind === 'start');
 	const phaseOf = (p: Person) => {
+		if (startHere && stationId !== null) {
+			if (outs.get(p.bib)?.has(stationId)) return 'out';
+			if (locked(p)) return 'left'; // read further on without a Start OUT
+			return groupGun(p.category_id, p.batch_id) !== null ? 'in' : 'waiting'; // IN = the wave's START
+		}
 		const st = stateOf(p);
 		if (st !== 'tagged') return st;
 		if (stationId !== null && outs.get(p.bib)?.has(stationId)) return 'out';
@@ -164,13 +175,15 @@
 	const holding = $derived(now - lastTapAt < HOLD_MS);
 	// on course: their wave's gun (or, with no wave, their category's) has fired, or they have been read anywhere
 	const groupGun = (catId: number | null, batchId: number | null) => (batchId ? batchById.get(batchId)?.gun_ms : catById.get(catId ?? -1)?.gun_ms) ?? null;
+	// sent on to the first station: the gun, or with IN and OUT at the Start, the OUT
+	const sentOn = (p: Person) => released(!!board?.startInOut, p.batch_id ? batchById.get(p.batch_id) : catById.get(p.category_id ?? -1));
 	const started = (p: Person) => groupGun(p.category_id, p.batch_id) !== null || seen.has(p.bib);
 	/** Which bottom-bar list a runner belongs to now. A missed runner is done, but can still be tapped IN from Done. */
 	const inView = (p: Person, v: View) => {
 		const ph = phase(p);
 		// a runner is listed here once it is this station's turn: the gun for the first station, the OUT at the station before for the rest.
 		// Everyone else stays under All and search, so an unexpected arrival can still be tagged
-		if (v === 'incoming') return ph === 'queued' || ((ph === 'waiting' || ph === 'incoming') && stationId !== null && started(p) && upNext(p.bib, stationId, routeOfCat(p.category_id), outs, true));
+		if (v === 'incoming') return ph === 'queued' || ((ph === 'waiting' || ph === 'incoming') && stationId !== null && upNext(p.bib, stationId, routeOfCat(p.category_id), outs, groupGun(p.category_id, p.batch_id) !== null, board?.startInOut && sentOn(p)));
 		if (v === 'here') return ph === 'in';
 		if (v === 'done') return ph === 'out' || ph === 'left' || ph === 'missed';
 		return true;
@@ -178,6 +191,10 @@
 	const counts = $derived(Object.fromEntries(TABS.map((t) => [t.id, pool.filter((p) => inView(p, t.id)).length])) as Record<View, number>);
 	const searching = $derived(qText.trim() !== '');
 	const tab = $derived(TABS.find((t) => t.id === view) ?? TABS[0]);
+	const tabs = $derived(startHere ? TABS.filter((t) => t.id !== 'incoming') : TABS); // no IN tab at the Start
+	$effect(() => {
+		if (startHere && view === 'incoming') view = 'here';
+	});
 	// everyone queued at this station right now (every category, whatever the filter), longest wait first: the strip
 	// under the header and the Here tab show them from any tab
 	const waitingNow = $derived(
@@ -422,6 +439,7 @@
 		if (!station) return;
 		const ph = phase(p);
 		if (ph === 'out' || ph === 'left') return;
+		if (startHere && ph !== 'in') return void toast('That wave has not started yet. Press START in the admin first.');
 		if (ph === 'queued') {
 			const left = (waitingSince(p) ?? 0) + waitCfg.lockS * 1000 - (Date.now() + offset);
 			if (left > 0) return void toast(`${p.bib} is locked for ${Math.ceil(left / 1000)} s more, then tap for IN.`);
@@ -610,7 +628,7 @@
 		const all = newlyStarted(prevGuns, batches);
 		prevGuns = gunsOf(batches);
 		announced = [...new Set([...announced, ...all.map((x) => x.id)])];
-		// only the first station after Start hears the gun; every later one is told when the station before sends the runners on
+		// only the first station of the route hears the gun (the Start station when it has IN and OUT, else the first one after it); every later one is told when the station before sends the runners on
 		const fired = all.filter((x) => stationId !== null && routeOfCat(x.category_id)[0] === stationId);
 		if (!fired.length) return;
 		const byCat = new Map<string, string[]>();
@@ -909,8 +927,9 @@
 {#snippet row(p: Person, st: Station)}
 	{@const ph = phase(p)}
 	<!-- the IN: after a WAIT, the tap that ended it; otherwise the arrival -->
-	{@const inAt = ins.get(p.bib)?.get(st.id) ?? seen.get(p.bib)?.get(st.id) ?? 0}
+	{@const inAt = startHere && st.kind === 'start' ? (groupGun(p.category_id, p.batch_id) ?? 0) : (ins.get(p.bib)?.get(st.id) ?? seen.get(p.bib)?.get(st.id) ?? 0)}
 	{@const outAt = outs.get(p.bib)?.get(st.id) ?? 0}
+	{@const atStart = startHere && st.kind === 'start'}
 	{@const waitAt = waits.get(p.bib)?.get(st.id)}
 	{@const waited = waitAt !== undefined && waitAt <= inAt ? waitCredit(waitAt, inAt, waitCfg) : 0}
 	{@const ws = ph === 'queued' ? waitStage(waitingSince(p) ?? now) : null}
@@ -930,15 +949,15 @@
 						? { label: '✓ Left', sub: '', tone: 'bg-primary text-primary-foreground', stripe: 'var(--primary)' }
 						: ph === 'missed' && finished(p)
 							? { label: '—', sub: '', tone: 'bg-card text-muted-foreground', stripe: 'var(--finish)' }
-							: { label: 'Arrived', sub: '', tone: 'bg-card', stripe: ph === 'missed' ? 'var(--finish)' : ph === 'incoming' ? 'var(--checkpoint)' : 'transparent' }}
+							: { label: atStart ? 'Not started' : 'Arrived', sub: '', tone: 'bg-card', stripe: ph === 'missed' ? 'var(--finish)' : ph === 'incoming' ? 'var(--checkpoint)' : 'transparent' }}
 	<!-- the one line under the name: what has happened here so far -->
 	{@const note =
 		ph === 'queued'
 			? `⏸ Waiting since ${clock(waitingSince(p) ?? now)}`
 			: ph === 'in'
-				? `In ${clock(inAt)}${waited ? ` · waited ${dur(waited)}` : ''}`
+				? `${atStart ? 'START' : 'In'} ${clock(inAt)}${waited ? ` · waited ${dur(waited)}` : ''}`
 				: ph === 'out'
-					? `In ${clock(inAt)} · ${dur(Math.max(0, outAt - inAt))} here${waited ? ` · waited ${dur(waited)}` : ''}`
+					? `${atStart ? 'START' : 'In'} ${clock(inAt)} · ${dur(Math.max(0, outAt - inAt))} here${waited ? ` · waited ${dur(waited)}` : ''}`
 					: ph === 'left'
 						? `In ${clock(inAt)} · read further on`
 						: ph === 'missed'
@@ -996,7 +1015,7 @@
 			<h1 class="font-display text-3xl font-black uppercase">Which station are you at?</h1>
 			{#if !board.stations.length}<p class="border-2 border-border bg-card p-3 font-bold">This event has no stations yet.</p>{/if}
 			<div class="grid grid-cols-2 gap-3 sm:grid-cols-3">
-				{#each board.stations.filter((s) => s.kind !== 'start') as s (s.id)}
+				{#each board.stations.filter((s) => s.kind !== 'start' || board?.startInOut) as s (s.id)}
 					<button type="button" onclick={() => pickStation(s.id)} class="{cardCls} bg-card">
 						<span class="font-display text-2xl font-black uppercase">{shown(s)}</span>
 						<span class="uppercase text-muted-foreground">{s.kind}</span>
@@ -1049,10 +1068,10 @@
 			{/if}
 
 			<!-- what this list is for, in one line -->
-			<p class="border-l-4 border-border pl-2.5 text-sm font-black uppercase sm:border-l-8 sm:pl-3 sm:text-lg">{searching ? `Search · ${rows.length} found` : tab.hint}</p>
+			<p class="border-l-4 border-border pl-2.5 text-sm font-black uppercase sm:border-l-8 sm:pl-3 sm:text-lg">{searching ? `Search · ${rows.length} found` : startHere && tab.id === 'here' ? 'Tap a runner when they LEAVE the start → OUT' : startHere && tab.id === 'all' ? 'Every runner. Tap for OUT once their wave has started.' : tab.hint}</p>
 
 			{#if !rows.length}
-				<p class="border-2 border-border bg-card p-4 text-lg font-bold">{searching ? 'No runner matches that.' : tab.empty}</p>
+				<p class="border-2 border-border bg-card p-4 text-lg font-bold">{searching ? 'No runner matches that.' : startHere && tab.id === 'here' ? 'Nobody to send yet. Runners appear when their wave is started in the admin.' : tab.empty}</p>
 			{:else}
 				{#each sections as s (s.key)}
 					{@const gun = groupGun(s.catId, s.batch?.id ?? null)}
@@ -1074,8 +1093,8 @@
 
 		<!-- the four lists, where the thumb is; each shows how many runners are in it -->
 		<nav class="fixed inset-x-0 bottom-0 z-20 border-t-2 border-border bg-card pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] pr-[env(safe-area-inset-right)]" aria-label="Lists">
-			<div class="mx-auto grid max-w-[1400px] grid-cols-4" role="tablist">
-				{#each TABS as t (t.id)}
+			<div class="mx-auto grid max-w-[1400px] {startHere ? 'grid-cols-3' : 'grid-cols-4'}" role="tablist">
+				{#each tabs as t (t.id)}
 					{@const on = !searching && view === t.id}
 					{@const n = counts[t.id]}
 					<button

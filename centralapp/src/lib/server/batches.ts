@@ -85,6 +85,14 @@ export async function startBatch(eventId: number, batchId: number, ms: number, t
 	return true;
 }
 
+/** OUT pressed: releases a started wave (a shared wave in every category) to station 1. False when the wave is not this event's, has not started, or is already out. */
+export async function startOutBatch(eventId: number, batchId: number, ms: number) {
+	const done = await q(`update batches b set out_ms=$3 where ${SAME_WAVE} and b.gun_ms is not null and b.out_ms is null returning b.id`, [batchId, eventId, ms]);
+	if (!done.length) return false;
+	await q("select pg_notify('reads', $1)", [String(eventId)]); // open boards refetch
+	return true;
+}
+
 /** Deletes an unstarted wave, in every category when it is shared; its runners go back to "not in a wave". Returns how many batches went. */
 export async function deleteWave(eventId: number, batchId: number) {
 	const gone = await q(`delete from batches b where ${SAME_WAVE} and b.gun_ms is null returning b.id`, [batchId, eventId]);
@@ -99,7 +107,7 @@ export async function setWaveRelease(eventId: number, batchId: number, level: st
 
 /** Back to "not started" (a shared wave in every category). */
 export async function clearBatch(eventId: number, batchId: number) {
-	await q(`update batches b set gun_ms=null where ${SAME_WAVE}`, [batchId, eventId]);
+	await q(`update batches b set gun_ms=null, out_ms=null where ${SAME_WAVE}`, [batchId, eventId]);
 }
 
 /** k distinct items picked at random, in pick order (crypto random: a raffle must not be guessable). */

@@ -6,8 +6,8 @@ import type { Batch, Person } from './marshal';
  * (people, taps); the small ordered ones (stations, categories, batches, courses, wait rule) are replaced whole.
  */
 export type Tagged = { bib: string; station_id: number; at: number | null; out_at: number | null; wait_at?: number | null; in_at?: number | null };
-export type Snap = { stations: unknown[]; categories: unknown[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: unknown[]; waitCfg?: unknown; cursor?: string };
-const WHOLE = ['stations', 'categories', 'batches', 'courses', 'waitCfg'] as const;
+export type Snap = { stations: unknown[]; categories: unknown[]; batches: Batch[]; participants: Person[]; tagged: Tagged[]; courses: unknown[]; waitCfg?: unknown; startInOut?: boolean; cursor?: string };
+const WHOLE = ['stations', 'categories', 'batches', 'courses', 'waitCfg', 'startInOut'] as const;
 type Whole = Partial<Pick<Snap, (typeof WHOLE)[number]>>;
 
 export type PatchBody = {

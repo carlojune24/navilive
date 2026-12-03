@@ -245,12 +245,12 @@
 	const stAllOn = $derived(stAll ?? data.batches.some((b) => b.shared));
 	let stGrp = $state<string | null>(null);
 	const stGroups = $derived.by(() => {
-		const m = new Map<string, { key: string; name: string; ids: number[]; gun_ms: number | string | null }>();
+		const m = new Map<string, { key: string; name: string; ids: number[]; gun_ms: number | string | null; out_ms: number | string | null }>();
 		for (const b of data.batches) {
 			const key = b.shared ? `w${b.name}` : `b${b.id}`;
 			const g = m.get(key);
 			if (g) g.ids.push(b.id);
-			else m.set(key, { key, name: b.name, ids: [b.id], gun_ms: b.gun_ms });
+			else m.set(key, { key, name: b.name, ids: [b.id], gun_ms: b.gun_ms, out_ms: b.out_ms });
 		}
 		const num = (n: string) => (/^[0-9]+$/.test(n) ? Number(n) : 1e9);
 		return [...m.values()]
@@ -498,12 +498,12 @@
 	};
 </script>
 
-{#snippet gunControls(kind: 'category' | 'batch', id: number, gun: number | string | null, label: string)}
+{#snippet gunControls(kind: 'category' | 'batch', id: number, gun: number | string | null, label: string, out: number | string | null = null)}
 	{@const fromRead = gun ? null : data.readGuns[`${kind === 'batch' ? 'b' : 'c'}${id}`]}
 	{#if fromRead}
 		<span class="text-sm font-bold text-destructive uppercase" role="alert" title="Nobody pressed Start, so times count from the earliest read at the Start station. If that was a test scan, set the real start time.">Clock running from first Start read {whenText(fromRead)}. Set the real time</span>
 	{:else}
-		<span class="text-sm font-bold uppercase {gun ? '' : 'text-muted-foreground'}">{gun ? `Started ${whenText(gun)}` : 'Not started'}</span>
+		<span class="text-sm font-bold uppercase {gun ? '' : 'text-muted-foreground'}">{gun ? `${data.startInOut ? 'IN' : 'Started'} ${whenText(gun)}` : 'Not started'}</span>
 	{/if}
 	{#if gun}
 		<form method="POST" action="?tab={tab}&/clearGun" use:enhance>
@@ -517,6 +517,17 @@
 			<input type="hidden" name="id" value={id} />
 			<Button type="submit" size="sm" class="font-bold uppercase" aria-label="Start {label} now">Start</Button>
 		</form>
+	{/if}
+	{#if data.startInOut && gun}
+		{#if out}
+			<span class="text-sm font-bold uppercase">OUT {whenText(out)}</span>
+		{:else}
+			<form method="POST" action="?tab={tab}&/startOut" use:enhance>
+				<input type="hidden" name="kind" value={kind} />
+				<input type="hidden" name="id" value={id} />
+				<Button type="submit" size="sm" class="font-bold uppercase" title="Sends the runners on to the first station" aria-label="OUT for {label} now">OUT</Button>
+			</form>
+		{/if}
 	{/if}
 	<form method="POST" action="?tab={tab}&/startGun" use:enhance={typedTime} class="flex items-center gap-1">
 		<input type="hidden" name="kind" value={kind} />
@@ -892,7 +903,7 @@
 						<div class="flex flex-wrap items-center justify-between gap-3">
 							<span class="text-xl font-bold uppercase">{c.name} <span class="font-normal text-muted-foreground">({c.n})</span></span>
 							<div class="flex flex-wrap items-center gap-3">
-								{@render gunControls('category', c.id, c.gun_ms, c.name)}
+								{@render gunControls('category', c.id, c.gun_ms, c.name, c.out_ms)}
 								<form method="POST" action="?tab={tab}&/archiveCategory" use:enhance>
 									<input type="hidden" name="id" value={c.id} />
 									<Button type="button" onclick={(e) => confirmSubmit('Archive category?', `Hide ${c.name} from the boards? Results and reads are kept; Restore brings it back.`, 'Archive', e)} variant="outline" size="sm" class={small} title="Hide this category from the boards. Results and reads are kept; Restore brings it back.">Archive</Button>
@@ -980,6 +991,14 @@
 				{#if data.liveStart.on}<a href="/e/{data.event.slug}?view=start" target="_blank" class="font-bold underline">Open the live Start view</a>{/if}
 				{#if form?.liveStartSaved}<span class="text-muted-foreground" role="status">Saved ✓</span>{/if}
 			</form>
+			<!-- with IN and OUT, Start is the IN (the clock starts) and OUT sends the wave on to station 1; without, Start goes straight to station 1 -->
+			<form method="POST" action="?tab=starts&/setInOut" use:enhance={() => async ({ update }) => update({ reset: false })} class="flex flex-wrap items-center gap-3 border-2 border-border bg-card p-3">
+				<label class="flex items-center gap-2 font-bold uppercase"><input type="checkbox" name="start" checked={data.startInOut} class="size-5" /> Start has IN and OUT</label>
+				<span class="text-sm text-muted-foreground">{data.startInOut ? 'Start = IN (the clock starts). OUT sends the wave on to station 1.' : 'Start goes straight to station 1.'}</span>
+				<label class="flex items-center gap-2 font-bold uppercase"><input type="checkbox" name="finish" checked={data.finishInOut} class="size-5" /> Finish has IN and OUT</label>
+				<span class="text-sm text-muted-foreground">{data.finishInOut ? 'Total time ends at the Finish OUT.' : 'Total time ends at the Finish IN.'}</span>
+				<Button type="submit" variant="outline" class="h-10 border-2 font-bold uppercase">Save</Button>
+			</form>
 			<!-- a start schedule (Wave + Race Number columns) becomes the waves of every category; the same wave number in two categories is one wave -->
 			<details bind:open={schedOpen} class="border-2 border-border bg-card">
 				<summary class="cursor-pointer bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase">Import start schedule <span class="font-sans text-sm font-bold">{schedOpen ? '' : '(click to open)'}</span></summary>
@@ -1048,7 +1067,7 @@
 								</div>
 								<span class="border-2 border-border px-2 py-1 font-bold uppercase {g.gun_ms ? 'bg-primary text-primary-foreground' : ''}">{g.gun_ms ? 'Started' : 'Queued'}</span>
 							</div>
-							<div class="flex flex-wrap items-center gap-3">{@render gunControls('batch', g.ids[0], g.gun_ms, `Wave ${g.name}`)}{#if g.ids.length > 1}<span class="text-xs font-bold text-muted-foreground uppercase">Starts every category's Wave {g.name} together</span>{/if}</div>
+							<div class="flex flex-wrap items-center gap-3">{@render gunControls('batch', g.ids[0], g.gun_ms, `Wave ${g.name}`, g.out_ms)}{#if g.ids.length > 1}<span class="text-xs font-bold text-muted-foreground uppercase">Starts every category's Wave {g.name} together</span>{/if}</div>
 							<div class="space-y-1">
 								<span class="font-bold uppercase">Live board: {own === undefined ? 'different per category' : own === null ? 'follows category' : levelName[own as keyof typeof levelName]}</span>
 								{@render releaseButtons('wave', g.ids[0], own, true)}
@@ -1180,7 +1199,7 @@
 								</div>
 								<span class="border-2 border-border px-2 py-1 font-bold uppercase {b.gun_ms ? 'bg-primary text-primary-foreground' : ''}">{b.gun_ms ? 'Started' : 'Queued'}</span>
 							</div>
-							<div class="flex flex-wrap items-center gap-3">{@render gunControls('batch', b.id, b.gun_ms, `${stShown.name} Wave ${b.name}`)}{#if b.shared}<span class="text-xs font-bold text-muted-foreground uppercase" title="Made by a schedule import: Start and Reset act on this wave number in every category">Same wave in every category</span>{/if}</div>
+							<div class="flex flex-wrap items-center gap-3">{@render gunControls('batch', b.id, b.gun_ms, `${stShown.name} Wave ${b.name}`, b.out_ms)}{#if b.shared}<span class="text-xs font-bold text-muted-foreground uppercase" title="Made by a schedule import: Start and Reset act on this wave number in every category">Same wave in every category</span>{/if}</div>
 							<div class="space-y-1">
 								<span class="font-bold uppercase">Live board: {levelName[(own ?? catLevel(stShown.id)) as keyof typeof levelName]}{own === null ? ' (follows category)' : ''}</span>
 								{@render releaseButtons('batch', b.id, own, true)}

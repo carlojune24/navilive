@@ -81,11 +81,11 @@ export function subscribePatches(id: number, send: (p: Patch) => void) {
 
 /** Everything the marshal tagging page needs, in one trip. bigints are cast to float8 so they arrive as numbers. */
 async function compute(eventId: number): Promise<Snap> {
-	const [stations, categories, batches, participants, tagged, courses, waitRow] = await Promise.all([
+	const [stations, categories, batches, participants, tagged, courses, waitRow, evRow] = await Promise.all([
 		// name stays what the stations send (taps post it back); label is only shown
 		q('select id, name, label, kind, ord from stations where event_id=$1 order by ord, id', [eventId]),
-		q('select id, name, gun_ms::float8 as gun_ms from categories where event_id=$1 and archived_at is null order by sort, name', [eventId]),
-		q('select b.id, b.name, b.category_id, b.shared, b.gun_ms::float8 as gun_ms from batches b join categories c on c.id=b.category_id where c.event_id=$1 order by (case when b.name ~ \'^[0-9]{1,9}$\' then b.name::int end), b.name, b.id', [eventId]),
+		q('select id, name, gun_ms::float8 as gun_ms, out_ms::float8 as out_ms from categories where event_id=$1 and archived_at is null order by sort, name', [eventId]),
+		q('select b.id, b.name, b.category_id, b.shared, b.gun_ms::float8 as gun_ms, b.out_ms::float8 as out_ms from batches b join categories c on c.id=b.category_id where c.event_id=$1 order by (case when b.name ~ \'^[0-9]{1,9}$\' then b.name::int end), b.name, b.id', [eventId]),
 		// members: a team's runners (duo, relay), shown on the marshal's card
 		q(
 			`select p.bib, p.name, p.tag, p.category_id, p.batch_id,
@@ -106,7 +106,8 @@ async function compute(eventId: number): Promise<Snap> {
 		// a category that skips a station: without this the marshal there flags its runners as missed
 		q('select cc.category_id, cc.station_id from category_courses cc join categories c on c.id=cc.category_id where c.event_id=$1 order by cc.category_id, cc.ord', [eventId]),
 		// the WAIT rule from Settings, so the phones count down the same lock and grace the results apply
-		q<{ value: string }>("select value from app_settings where key='marshal_wait'")
+		q<{ value: string }>("select value from app_settings where key='marshal_wait'"),
+		q<{ start_in_out: boolean }>('select start_in_out from events where id=$1', [eventId])
 	]);
-	return { stations, categories, batches, participants, tagged, courses, waitCfg: parseWaitCfg(waitRow[0]?.value ?? null) } as Snap;
+	return { stations, categories, batches, participants, tagged, courses, waitCfg: parseWaitCfg(waitRow[0]?.value ?? null), startInOut: !!evRow[0]?.start_in_out } as Snap;
 }

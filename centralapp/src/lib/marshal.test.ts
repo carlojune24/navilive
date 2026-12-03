@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { applyLocal, batchState, outsGained, route, upNext, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, stampShift, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
+import { applyLocal, batchState, released, outsGained, route, upNext, gunsOf, lastThrough, newlyStarted, runnerState, seenBy, stampFor, stampShift, marshalBeat, parseWaitCfg, waitCredit, taggedCount, undoLocked, type Batch, type Person, type Tag } from './marshal';
 import { defaultCourse } from './progress';
 import { parseHeartbeat } from './heartbeat';
 
@@ -268,5 +268,36 @@ describe('hand-off along the course', () => {
 		expect(outsGained(before, after)).toEqual([{ bib: 'B', station_id: 2 }, { bib: 'D', station_id: 3 }]);
 		expect(outsGained(after, after)).toEqual([]);
 		expect(outsGained(after, before)).toEqual([]);
+	});
+});
+
+describe('released (Start with or without IN and OUT)', () => {
+	it('without IN/OUT the gun sends a group on', () => {
+		expect(released(false, { gun_ms: 5, out_ms: null })).toBe(true);
+		expect(released(false, { gun_ms: null })).toBe(false);
+	});
+	it('with IN/OUT only the OUT does', () => {
+		expect(released(true, { gun_ms: 5, out_ms: null })).toBe(false);
+		expect(released(true, { gun_ms: 5, out_ms: 9 })).toBe(true);
+		expect(released(true, undefined)).toBe(false);
+	});
+});
+
+describe('upNext with a Start that has IN and OUT', () => {
+	const r = [1, 2, 3]; // Start, CP1, CP2
+	const o = (...x: [string, number][]) => new Map(x.map(([b, st]) => [b, new Map([[st, 9]])]));
+	it('the Start follows the gun', () => {
+		expect(upNext('A', 1, r, o(), true)).toBe(true);
+		expect(upNext('A', 1, r, o(), false)).toBe(false);
+	});
+	it('the first station follows the runner Start OUT or the wave being sent on', () => {
+		expect(upNext('A', 2, r, o(), true)).toBe(false);
+		expect(upNext('A', 2, r, o(['A', 1]), true)).toBe(true);
+		expect(upNext('B', 2, r, o(['A', 1]), true)).toBe(false); // someone else's OUT
+		expect(upNext('A', 2, r, o(), true, true)).toBe(true);
+	});
+	it('a later station ignores the wave release', () => {
+		expect(upNext('A', 3, r, o(), true, true)).toBe(false);
+		expect(upNext('A', 3, r, o(['A', 2]), true)).toBe(true);
 	});
 });

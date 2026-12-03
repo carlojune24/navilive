@@ -7,7 +7,7 @@
 
 export type Tag = { bib: string; station_id: number; at: number };
 export type Person = { bib: string; name: string; tag: string; category_id: number | null; batch_id: number | null; members?: string[] }; // members: a team's runners
-export type Batch = { id: number; name: string; category_id: number; gun_ms: number | null; shared?: boolean }; // shared: made by a schedule import, the same number in every category is one wave
+export type Batch = { id: number; name: string; category_id: number; gun_ms: number | null; out_ms?: number | null; shared?: boolean }; // shared: made by a schedule import, the same number in every category is one wave
 
 export type RunnerState =
 	| 'tagged' // already read here
@@ -28,12 +28,20 @@ export function route(course: number[], isStart: (stationId: number) => boolean)
 /**
  * Whether it is this station's turn for a runner: the first station once the gun has fired, every later one once the
  * station before it (on this runner's own route) has tapped them OUT. `outs` is bib -> (station id -> OUT time).
+ * `startReleased`: the organizer sent the whole wave on from a Start that has IN and OUT, so it counts as the Start OUT
+ * of every runner in it (the route then begins with the Start station).
  */
-export function upNext(bib: string, stationId: number, r: number[], outs: Map<string, Map<number, number>>, gunFired: boolean) {
+export function upNext(bib: string, stationId: number, r: number[], outs: Map<string, Map<number, number>>, gunFired: boolean, startReleased = false) {
 	const i = r.indexOf(stationId);
 	if (i === -1) return false;
-	return i === 0 ? gunFired : !!outs.get(bib)?.has(r[i - 1]);
+	return i === 0 ? gunFired : !!outs.get(bib)?.has(r[i - 1]) || (i === 1 && startReleased);
 }
+
+/**
+ * Whether a runner's group has been sent on to the first station. Without IN and OUT at the Start that is the gun itself;
+ * with them the gun is the IN and the group is sent on by its OUT.
+ */
+export const released = (startInOut: boolean, g: { gun_ms?: number | null; out_ms?: number | null } | null | undefined) => (startInOut ? g?.out_ms : g?.gun_ms) != null;
 
 /** OUTs a board has that the one before did not: (bib, station) rows whose out_at went from none to a time. */
 export function outsGained(prev: { bib: string; station_id: number; out_at?: number | null }[], next: { bib: string; station_id: number; out_at?: number | null }[]) {

@@ -33,8 +33,8 @@ export async function loadResults(slug: string, mode: Mode, opts: { includeHidde
 }
 
 async function compute(slug: string, mode: Mode, opts: { includeHiddenAwards?: boolean }) {
-	const [ev] = await q<{ id: number; name: string; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown }>(
-		'select id, name, award_places, age_brackets, award_exclusive, award_config from events where slug=$1',
+	const [ev] = await q<{ id: number; name: string; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; finish_in_out: boolean }>(
+		'select id, name, award_places, age_brackets, award_exclusive, award_config, finish_in_out from events where slug=$1',
 		[slug]
 	);
 	if (!ev) return null;
@@ -60,7 +60,7 @@ async function compute(slug: string, mode: Mode, opts: { includeHiddenAwards?: b
 	const { cfg } = parseConfig(ev.award_config); // always usable; bad stored values fall back to defaults
 	const defaults = { places: ev.award_places, brackets: ev.age_brackets, exclusive: ev.award_exclusive };
 	const hidden = !cfg.reveal && !opts.includeHiddenAwards;
-	let categories = computeResults(cats, ps, stations, reads, mode, (id) => resolveOptions(defaults, cfg, id), (id) => courses.get(id), batches, parseWaitCfg(waitRow[0]?.value ?? null));
+	let categories = computeResults(cats, ps, stations, reads, mode, (id) => resolveOptions(defaults, cfg, id), (id) => courses.get(id), batches, parseWaitCfg(waitRow[0]?.value ?? null), ev.finish_in_out);
 	// taken before the release rules hide held finish reads; 30 so a batch filter on the board still has 5 to show
 	categories = categories.map((c) => ({ ...c, recent: recentFinishers(c.course, c.progress, 30) }));
 	const finishers = finishLine(categories, 5); // the Finish view: any category, with the unofficial time

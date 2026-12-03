@@ -157,6 +157,8 @@ export function buildAwards(rows: Row[], o: CategoryOptions): Award[] {
  * An organizer-set gun start also stands in for a runner with no start read of their own.
  * own: each runner is timed from their own first start read; no start read => unranked.
  * Finish = first finish read after the start; checkpoint splits are first read per station after the start.
+ * finishOut (Finish has IN and OUT): the finish is the first Finish OUT instead, so the time at the finish counts, and
+ * the Finish IN becomes one more split.
  */
 export function computeResults(
 	cats: { id: number; name: string; gun_ms?: number | null; rank_by?: string }[],
@@ -170,7 +172,8 @@ export function computeResults(
 	/** a runner in a batch is timed from the batch's own gun start; null gun_ms = batch not started */
 	batches: { id: number; gun_ms: number | null }[] = [],
 	/** the marshal WAIT rule (Settings): how much of a WAIT→IN gap is taken off the total */
-	waitCfg: WaitCfg = WAIT_DEFAULTS
+	waitCfg: WaitCfg = WAIT_DEFAULTS,
+	finishOut = false
 ): Cat[] {
 	const kind = new Map(stations.map((s) => [s.id, s]));
 	const byP = new Map<number, R[]>(); // every read but the OUTs: all the timing below works on these
@@ -213,11 +216,13 @@ export function computeResults(
 			const rows: Row[] = members.map((p) => {
 				const start = mode === 'own' || cat.rank_by === 'chip' ? startOf(p) : gun.get(groupOf(p)) ?? null;
 				// a finisher with no usable start is dropped from the ranking silently, so count them for the warning
-				if (start === null && (byP.get(p.id) ?? []).some((r) => kind.get(r.station_id)?.kind === 'finish')) noStart++;
 				const all = byP.get(p.id) ?? [];
+				const isFinish = (r: R) => kind.get(r.station_id)?.kind === 'finish';
+				// the reads that finish a runner: the Finish OUTs when the finish has IN and OUT, else the Finish INs
+				const finReads = (finishOut ? (outP.get(p.id) ?? []) : all).filter(isFinish);
+				if (start === null && finReads.length) noStart++;
 				// the finish is the first finish read after the start: a pass over the finish mat before the start (warm-up, a shared
 				// start/finish arch) must not hide the real finish. Every finish read still marks the runner as having crossed.
-				const finReads = all.filter((r) => kind.get(r.station_id)?.kind === 'finish');
 				// a team (duo, relay, any size) is one bib: its first finish read finishes the whole team, whichever member it was.
 				// Stations read a shared team tag only once, so waiting for every member would leave the team without a time.
 				const finishOf = (rs: R[]) => ({ at: rs.length ? Math.min(...rs.map((r) => r.read_at_ms)) : null });
@@ -271,7 +276,7 @@ export function computeResults(
 				track.set(p.bib, { start, first, by, src, dwell, waits });
 				const seen = new Map<number, number>();
 				for (const r of all)
-					if (start !== null && r.read_at_ms > start && kind.get(r.station_id)?.kind === 'checkpoint' && inCourse.has(r.station_id)) seen.set(r.station_id, Math.min(seen.get(r.station_id) ?? Infinity, r.read_at_ms));
+					if (start !== null && r.read_at_ms > start && (kind.get(r.station_id)?.kind === 'checkpoint' || (finishOut && isFinish(r))) && inCourse.has(r.station_id)) seen.set(r.station_id, Math.min(seen.get(r.station_id) ?? Infinity, r.read_at_ms));
 				const splits = [...seen]
 					.map(([id, at]) => ({ station: kind.get(id)!.name, ord: kind.get(id)!.ord, elapsed: at - start!, dwell: at === first.get(id) ? dwell.get(id) : undefined }))
 					.sort((a, b) => a.ord - b.ord)

@@ -295,3 +295,24 @@ describe('marshal WAIT', () => {
 		expect(c.rows.find((x) => x.bib === '102')!.wait).toBe(85000);
 	});
 });
+
+describe('Finish has IN and OUT', () => {
+	// gun 0; A: CP IN 30 min, Finish IN 70 min, Finish OUT 75 min. B: Finish IN 60 min, no OUT yet
+	const min = 60_000;
+	const reads: R[] = [
+		{ pid: 1, station_id: 2, read_at_ms: 30 * min },
+		{ pid: 1, station_id: 3, read_at_ms: 70 * min },
+		{ pid: 1, station_id: 3, read_at_ms: 75 * min, out: true },
+		{ pid: 2, station_id: 3, read_at_ms: 60 * min }
+	];
+	const run = (finishOut: boolean) => computeResults([{ id: 10, name: '10K', gun_ms: 1 }], ps, st, reads, 'gun', undefined, undefined, [], undefined, finishOut)[0];
+	it('on: the total runs to the Finish OUT, the Finish IN is a split, no OUT = not finished', () => {
+		const c = run(true);
+		expect(c.rows.map((r) => [r.bib, r.time])).toEqual([['101', 75 * min - 1]]);
+		expect(c.rows[0].splits.map((s) => [s.station, s.elapsed])).toEqual([['Half', 30 * min - 1], ['Finish', 70 * min - 1]]);
+		expect(c.rows[0].splits[1].dwell).toBe(5 * min);
+	});
+	it('off: the total runs to the Finish IN, as before', () => {
+		expect(run(false).rows.map((r) => [r.bib, r.time])).toEqual([['102', 60 * min - 1], ['101', 70 * min - 1]]);
+	});
+});
