@@ -29,7 +29,7 @@ async function undoRefused(c: PoolClient, eventId: number, device: string, tag: 
 
 /**
  * Recomputes the system's OUTs (source 'auto') of these runners from their current reads: a checkpoint with an IN and no
- * OUT is closed 1 s before their arrival further on (autoOuts). Deleted and made again on every change, so an undone IN
+ * OUT is closed the event's Auto OUT gap (seconds) before their arrival further on (autoOuts). Deleted and made again on every change, so an undone IN
  * or a real OUT typed later takes the auto OUT away.
  */
 export async function closeGaps(c: Pick<PoolClient, 'query'>, eventId: number, bibs: (string | null | undefined)[]) {
@@ -46,12 +46,13 @@ export async function closeGaps(c: Pick<PoolClient, 'query'>, eventId: number, b
 			[eventId, list]
 		)
 	).rows as { pid: number; station_id: number; read_at_ms: number; out: boolean }[];
+	const gapMs = Number((await c.query('select auto_out_gap_s from events where id=$1', [eventId])).rows[0]?.auto_out_gap_s ?? 1) * 1000;
 	const byId = new Map(stations.map((s) => [s.id, s]));
 	const fallback = defaultCourse(stations);
 	for (const p of ps) {
 		const ids = own.filter((x) => x.category_id === p.category_id).map((x) => x.station_id);
 		const course = ids.length ? ids.flatMap((id) => (byId.has(id) ? [byId.get(id)!] : [])) : fallback;
-		for (const o of autoOuts(course, reads.filter((r) => r.pid === p.id)))
+		for (const o of autoOuts(course, reads.filter((r) => r.pid === p.id), gapMs))
 			await c.query("insert into reads(event_id, station_id, tag, bib, read_at_ms, device_id, src, source, is_out) values($1,$2,$3,$4,$5,'AUTO','auto','auto',true) on conflict do nothing", [eventId, o.station_id, (p.tag || `BIB-${p.bib}`).toUpperCase(), p.bib, o.read_at_ms]);
 	}
 }

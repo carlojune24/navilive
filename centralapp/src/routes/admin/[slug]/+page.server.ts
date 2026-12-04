@@ -21,8 +21,8 @@ import { PUBLIC_URL } from '$app/env/private';
 import { clearBatch, deleteWave, importSchedule, newBatch, setWaveRelease, startBatch, startOutBatch } from '$lib/server/batches';
 
 async function ev(slug: string) {
-	const [e] = await q<{ id: number; name: string; slug: string; published: boolean; api_key: string | null; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; live_start: boolean; roll_size: number; start_in_out: boolean; finish_in_out: boolean }>(
-		'select id, name, slug, published, api_key, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size, start_in_out, finish_in_out from events where slug=$1',
+	const [e] = await q<{ id: number; name: string; slug: string; published: boolean; api_key: string | null; award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown; live_start: boolean; roll_size: number; start_in_out: boolean; finish_in_out: boolean; auto_out_gap_s: number }>(
+		'select id, name, slug, published, api_key, award_places, age_brackets, award_exclusive, award_config, live_start, roll_size, start_in_out, finish_in_out, auto_out_gap_s from events where slug=$1',
 		[slug]
 	);
 	if (!e) error(404, 'Event not found');
@@ -102,7 +102,7 @@ export const load = async ({ params, url }) => {
 		[e.id]
 	);
 	const [{ require_station_keys: requireKeys }] = await q<{ require_station_keys: boolean }>('select require_station_keys from events where id=$1', [e.id]);
-	return { readGuns, overrides, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, startInOut: e.start_in_out, finishInOut: e.finish_in_out, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
+	return { readGuns, overrides, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, startInOut: e.start_in_out, finishInOut: e.finish_in_out, autoOutGap: e.auto_out_gap_s, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
 };
 
 // blank -> null, a whole number -> it, anything else -> undefined (refused)
@@ -250,6 +250,16 @@ export const actions = {
 		const f = await request.formData();
 		await q('update events set start_in_out=$2, finish_in_out=$3 where id=$1', [e.id, f.get('start') === 'on', f.get('finish') === 'on']);
 		await q("select pg_notify('reads', $1)", [String(e.id)]);
+	},
+	// Auto OUT gap: seconds before the next arrival a checkpoint with an IN and no OUT is closed; existing Auto OUTs move too
+	setAutoOutGap: async ({ request, params }) => {
+		const e = await ev(params.slug);
+		const gap = Number((await request.formData()).get('gap'));
+		if (!Number.isInteger(gap) || gap < 0 || gap > 3600) return fail(400, { error: 'Auto OUT gap must be a whole number of seconds from 0 to 3600.' });
+		await q('update events set auto_out_gap_s=$2 where id=$1', [e.id, gap]);
+		await closeGaps(pool, e.id, (await q<{ bib: string }>('select bib from participants where event_id=$1', [e.id])).map((p) => p.bib));
+		await q("select pg_notify('reads', $1)", [String(e.id)]);
+		return { autoOutGapSaved: true };
 	},
 	// OUT pressed now: only after IN (the gun), first press only. A category OUT also releases every started wave that is not out yet.
 	startOut: async ({ request, params }) => {

@@ -999,6 +999,13 @@
 				<span class="text-sm text-muted-foreground">{data.finishInOut ? 'Total time ends at the Finish OUT.' : 'Total time ends at the Finish IN.'}</span>
 				<Button type="submit" variant="outline" class="h-10 border-2 font-bold uppercase">Save</Button>
 			</form>
+			<!-- a checkpoint with an IN and no OUT is closed this many seconds before the runner's next arrival -->
+			<form method="POST" action="?tab=starts&/setAutoOutGap" use:enhance={() => async ({ update }) => update({ reset: false })} class="flex flex-wrap items-center gap-3 border-2 border-border bg-card p-3">
+				<label class="flex items-center gap-2 font-bold uppercase">Auto OUT gap (seconds) <input type="number" name="gap" min="0" max="3600" value={data.autoOutGap} class="h-10 w-24 border-2 border-border bg-card px-2" required /></label>
+				<span class="text-sm text-muted-foreground">A checkpoint with an IN and no OUT closes this many seconds before the runner's next arrival.</span>
+				<Button type="submit" variant="outline" class="h-10 border-2 font-bold uppercase">Save</Button>
+				{#if form?.autoOutGapSaved}<span class="text-muted-foreground" role="status">Saved ✓</span>{/if}
+			</form>
 			<!-- a start schedule (Wave + Race Number columns) becomes the waves of every category; the same wave number in two categories is one wave -->
 			<details bind:open={schedOpen} class="border-2 border-border bg-card">
 				<summary class="cursor-pointer bg-primary px-4 py-2 font-display text-3xl font-black text-primary-foreground uppercase">Import start schedule <span class="font-sans text-sm font-bold">{schedOpen ? '' : '(click to open)'}</span></summary>

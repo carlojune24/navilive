@@ -28,6 +28,11 @@ describe('autoOuts', () => {
 		const got = autoOuts(course, [{ station_id: 1, read_at_ms: s(7, 0) }, { station_id: 4, read_at_ms: s(8, 0) }, { station_id: 5, read_at_ms: s(8, 30) }]);
 		expect(got).toEqual([{ station_id: 4, read_at_ms: s(8, 29, 59) }]);
 	});
+	it('uses the event gap; none when the gap reaches back to the IN', () => {
+		const reads = [{ station_id: 2, read_at_ms: s(8, 0) }, { station_id: 3, read_at_ms: s(8, 10) }];
+		expect(autoOuts(course, reads, 60000)).toEqual([{ station_id: 2, read_at_ms: s(8, 9) }]);
+		expect(autoOuts(course, reads, 600000)).toEqual([]);
+	});
 	it('a WAIT at the next station counts as the arrival', () => {
 		expect(autoOuts(course, [{ station_id: 2, read_at_ms: s(8, 0) }, { station_id: 3, read_at_ms: s(8, 10) }, { station_id: 3, read_at_ms: s(8, 12) }])).toEqual([{ station_id: 2, read_at_ms: s(8, 9, 59) }]);
 	});
