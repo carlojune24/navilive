@@ -406,7 +406,7 @@
 				<div class="glow absolute inset-0 -z-10 overflow-hidden" aria-hidden="true"><span class="b1"></span><span class="b2"></span><span class="b3"></span></div>
 				<video class="loop absolute inset-0 -z-10 size-full object-cover" src="/champions-loop.webm" autoplay muted loop playsinline disablepictureinpicture aria-hidden="true"></video>
 			{/if}
-			<div class="m-auto flex w-full max-w-[110rem] flex-col px-[4vw] py-[3vh]">
+			<div class="stage m-auto flex w-full max-w-[110rem] flex-col px-[4vw] py-[3vh]">
 				<!-- logos: partners · organizers · timing -->
 				<div class="grid grid-cols-[1fr_auto_1fr] items-center gap-6">
 					<div class="flex flex-wrap items-center gap-4">
@@ -416,7 +416,7 @@
 						{/if}
 					</div>
 					<div class="flex items-center justify-center gap-6">
-						{#each data.organizers as s (s.id)}<img src="/e/{data.slug}/sponsor/{s.id}?v={s.v}" alt={s.name} title={s.name} class="h-16 w-auto max-w-72 object-contain md:h-[12vh]" />{/each}
+						{#each data.organizers as s (s.id)}<img src="/e/{data.slug}/sponsor/{s.id}?v={s.v}" alt={s.name} title={s.name} class="org h-16 w-auto max-w-72 object-contain md:h-[12vh]" />{/each}
 					</div>
 					<div class="flex flex-wrap items-center justify-end gap-4">
 						{#if data.timing.length}
@@ -426,29 +426,29 @@
 					</div>
 				</div>
 
-				<div class="mt-[2vh] text-center">
+				<div class="head mt-[2vh] text-center">
 					{#if !data.organizers.length}<p class="text-lg font-bold tracking-[0.3em] uppercase opacity-80 md:text-2xl">{res.event}</p>{/if}
 					<h2 class="title font-black uppercase">Champions</h2>
 					<p class="mt-[1vh] text-2xl font-bold uppercase md:text-[3.2vh]">{cat.name} {podium.name}</p>
 				</div>
 
 				<!-- 2 · 1 · 3, the champion highest -->
-				<div class="mx-auto mt-[4vh] grid w-full max-w-[75rem] items-start gap-6 md:grid-cols-3 md:gap-[2vw]">
+				<div class="pod mx-auto mt-[4vh] grid w-full max-w-[75rem] items-start gap-6 md:grid-cols-3 md:gap-[2vw]">
 					{#each [2, 1, 3] as place (place)}
 						{@const w = podium.winners.find((x) => x.place === place)}
-						<section class="card flex flex-col items-center px-[1.5vw] text-center {place === 1 ? 'order-first md:order-none' : place === 2 ? 'md:mt-[3vh]' : 'md:mt-[5.5vh]'}">
+						<section class="card p{place} flex flex-col items-center px-[1.5vw] text-center {place === 1 ? 'order-first md:order-none' : place === 2 ? 'md:mt-[3vh]' : 'md:mt-[5.5vh]'}">
 							<span class="num font-black leading-none">{place}</span>
-							<span class="mt-[1vh] text-lg font-bold uppercase md:text-[1.9vh]">{placeWord(place)}</span>
+							<span class="word mt-[1vh] text-lg font-bold uppercase md:text-[1.9vh]">{placeWord(place)}</span>
 							<hr class="my-[2.5vh] w-[85%] border-white/50" />
 							{#if w}
-								{@render face(w.photo, w.bib, 'mb-2 size-20 rounded-full md:size-[10vh]')}
+								{@render face(w.photo, w.bib, 'face mb-2 size-20 rounded-full md:size-[10vh]')}
 								<div class="space-y-[0.6vh]">
 									{#each w.members?.length ? w.members : [{ name: w.name || 'Bib ' + w.bib }] as m}
-										<p class="text-lg font-bold uppercase md:text-[2vh]">{m.name}</p>
+										<p class="name text-lg font-bold uppercase md:text-[2vh]">{m.name}</p>
 									{/each}
 								</div>
 								<span class="time mt-[1.5vh] font-black italic">{fmt(w.time)}</span>
-								<p class="mt-[1.5vh] text-sm uppercase md:text-[1.6vh]">
+								<p class="meta mt-[1.5vh] text-sm uppercase md:text-[1.6vh]">
 									{#if w.members?.length && w.name}Team : <b>{w.name}</b>{:else}#{w.bib}{/if}{w.detail ? ` · ${w.detail}` : ''}
 								</p>
 							{:else}
@@ -987,6 +987,25 @@
 	.champs .time {
 		font-size: min(9vw, 6vh);
 		line-height: 1;
+	}
+	/* LED wall (2352x843, about 2.8:1): wide and short, so the podium takes the width and every vertical gap shrinks,
+	   keeping 1 · 2 · 3 and their names on one screen without scrolling */
+	@media (min-aspect-ratio: 2/1) and (min-width: 768px) {
+		.champs .stage { max-width: none; padding-top: 1.5vh; padding-bottom: 1.5vh; }
+		.champs .org { height: 9vh; }
+		.champs .head { margin-top: 0.5vh; }
+		.champs .title { font-size: 7vh; margin-top: 0; }
+		.champs .pod { max-width: 82vw; margin-top: 2vh; gap: 2.5vw; }
+		.champs .card { padding-top: 2vh; padding-bottom: 2vh; margin-top: 0; }
+		.champs .card.p2 { margin-top: 2vh; }
+		.champs .card.p3 { margin-top: 3.5vh; }
+		.champs .num { font-size: 10vh; }
+		.champs .word { font-size: 2.4vh; margin-top: 0.5vh; }
+		.champs hr { margin: 1.2vh 0; }
+		.champs .face { width: 11vh; height: 11vh; }
+		.champs .name { font-size: 3.4vh; line-height: 1.1; }
+		.champs .time { font-size: 6.5vh; margin-top: 1vh; }
+		.champs .meta { font-size: 2.2vh; margin-top: 1vh; }
 	}
 	/* the moving backdrop: three soft red glows drifting slowly over near-black, a seamless loop */
 	.glow {
