@@ -1191,7 +1191,10 @@
 					<div class="flex flex-wrap items-center justify-between gap-2 bg-primary px-4 py-2 text-primary-foreground">
 						<h2 class="font-display text-3xl font-black uppercase">{stShown.name} batches</h2>
 						{#if stBatches.length}
+							<div class="flex flex-wrap gap-2">
+							<Button type="button" variant="outline" size="sm" class="text-foreground" aria-pressed={stShowTeams} onclick={() => (stShowTeams = !stShowTeams)}>{stShowTeams ? 'Compact waves' : 'Show teams on every card'}</Button>
 							<Button type="button" variant="outline" size="sm" class="text-foreground" onclick={() => copy('batches', stBatches.map((b) => `WAVE ${b.name} ${stShown.name.slice(0, 3).toUpperCase()}\n${data.participants.filter((p) => p.batch_id === b.id).map((p) => p.bib).join('\n')}`).join('\n\n'))}>{copied === 'batches' ? 'Copied' : 'Copy waves as text'}</Button>
+							</div>
 						{/if}
 					</div>
 					{#each stBatchShown ? [stBatchShown] : [] as b (b.id)}
@@ -1249,7 +1252,17 @@
 					{:else}
 						<p class="p-4 text-muted-foreground">No waves yet. Tick runners above and create one.</p>
 					{/each}
-					{#if stBatches.length}
+					{#if stBatches.length && !stShowTeams}
+						<!-- compact: one chip per wave, same as the All waves panel -->
+						<div class="grid grid-cols-[repeat(auto-fill,minmax(5rem,1fr))] gap-2 border-t-2 border-border/15 p-3" role="tablist" aria-label="Wave">
+							{#each stBatches as b (b.id)}
+								<button type="button" role="tab" aria-selected={b.id === stBatchShown?.id} aria-label="Wave {b.name}, {b.n} runner{b.n === 1 ? '' : 's'}, {b.gun_ms ? 'started' : 'queued'}" onclick={() => (stBatch = b.id)} class="flex h-16 flex-col items-center justify-center border-2 border-border {b.id === stBatchShown?.id ? 'bg-primary text-primary-foreground' : b.gun_ms ? 'bg-muted text-muted-foreground' : 'bg-card hover:bg-accent'}">
+									<span class="font-display text-3xl leading-none font-black">{b.name}</span>
+									<span class="text-[11px] font-bold uppercase">{b.gun_ms ? '✓ ' : ''}{b.n}</span>
+								</button>
+							{/each}
+						</div>
+					{:else if stBatches.length}
 						<div class="flex flex-wrap gap-2 border-t-2 border-border/15 p-3" role="tablist" aria-label="Wave">
 							{#each stBatches as b (b.id)}
 								<!-- a card per wave: its bibs show under the name, so a runner's batch is found at a glance -->
