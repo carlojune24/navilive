@@ -7,15 +7,14 @@ import { parseConfig, resolveOptions } from '$lib/awardcfg';
 import { toCsv } from '$lib/csv';
 import { loadTrails } from '$lib/server/trails';
 import { SOURCE_LABEL } from '$lib/readtrail';
-import writeExcelFile from 'write-excel-file/node';
 
 const DIVISION: Record<string, string> = { Men: "Men's", M: "Men's", Women: "Women's", F: "Women's", Mix: 'Mixed', X: 'Mixed' };
 const STATUS = { finished: 'finished', 'on-course': 'on course', 'not-started': 'not started' } as const;
 const SECTIONS: [string, string][] = [["Men's", 'All Men'], ["Women's", 'All Women'], ['Mixed', 'All Mixed']];
 
-/** The "Results and Splits" workbook for organizers: one sheet with an All Men / All Women / All Mixed section each, then a
- *  tab per division. CP columns are the time spent at each station (check in to check out); times show as 0:20:07. */
-async function resultsSheet(slug: string) {
+/** The "Results and Splits" sheet for organizers: an All Men / All Women / All Mixed section each, fastest first.
+ *  CP columns are the time spent at each station (check in to check out); times show as 0:20:07. */
+async function resultsSheet(slug: string): Promise<(string | null)[][]> {
 	const res = await loadResults(slug, 'gun', { includeHiddenAwards: true });
 	if (!res) error(404, 'Event not found');
 	// team, nationality and age group are imported columns (participants.extra); a team without them uses its first member's
@@ -33,9 +32,7 @@ async function resultsSheet(slug: string) {
 		}
 		return '';
 	};
-	// a real Excel time (fraction of a day) so it still sorts and adds up, shown as 0:20:07
-	const time = (ms: number | null) => (ms === null ? null : { type: Number, value: Math.floor(ms / 1000) / 86400, format: '[h]:mm:ss' });
-	const bold = (value: string) => ({ value, fontWeight: 'bold' as const });
+	const time = (ms: number | null) => (ms === null ? null : fmt(ms)); // 0:20:07
 	// age group: the imported column, else the team's age in the category's own brackets (as in the results CSV)
 	const [ev] = await q<{ award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown }>('select award_places, age_brackets, award_exclusive, award_config from events where slug=$1', [slug]);
 	const defaults = { places: ev?.award_places ?? 3, brackets: ev?.age_brackets ?? '', exclusive: ev?.award_exclusive ?? false };
@@ -43,8 +40,8 @@ async function resultsSheet(slug: string) {
 	// CP columns: every category's stations, in course order, one column per station name
 	const cps: string[] = [];
 	for (const c of res.categories) for (const s of c.course) if (!cps.includes(s.name)) cps.push(s.name);
-	const head = ['Race Name', 'Bib Number', 'Team Name', 'Team', 'Category', 'Nationality', 'Gender', 'Age Group', 'Team Division', "Men's Category", "Women's Category", 'Mixed Category', 'Result Status', 'Finish Time', 'Loops Completed', ...cps.map((s) => `CP ${s}`)].map(bold);
-	const groups = new Map<string, { time: number | null; cells: unknown[] }[]>();
+	const head = ['Race Name', 'Bib Number', 'Team Name', 'Team', 'Category', 'Nationality', 'Gender', 'Age Group', 'Team Division', "Men's Category", "Women's Category", 'Mixed Category', 'Result Status', 'Finish Time', 'Loops Completed', ...cps.map((s) => `CP ${s}`)];
+	const groups = new Map<string, { time: number | null; cells: (string | null)[] }[]>();
 	for (const c of res.categories) {
 		const brackets = resolveOptions(defaults, cfg, c.id).groups;
 		for (const r of c.progress) {
@@ -68,22 +65,10 @@ async function resultsSheet(slug: string) {
 	// fastest first; not finished after them, in their category order (sort is stable)
 	for (const rows of groups.values()) rows.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
 	const order: [string, string][] = [...SECTIONS, ...[...groups.keys()].filter((d) => !SECTIONS.some(([k]) => k === d)).map((d): [string, string] => [d, d ? `All ${d}` : 'Others'])];
-	const section = (d: string, title: string) => [[bold(title)], head, ...groups.get(d)!.map((x) => x.cells)];
 	const used = order.filter(([d]) => groups.get(d)?.length);
-	const sheets: { sheet: string; data: unknown[][] }[] = [
-		{ sheet: 'Results and Splits', data: used.length ? used.flatMap(([d, title], k) => [...(k ? [[null]] : []), ...section(d, title)]) : [[bold('No runners yet')]] },
-		// Excel tab names: at most 31 characters, none of []:*?/\
-		...used.map(([d, title]) => ({ sheet: (d || 'Others').replace(/[[\]:*?/\\]/g, ' ').slice(0, 31), data: section(d, title) }))
-	];
-	// shortcut: cell objects are typed loosely here; the library checks them when it writes
-	const buf = await writeExcelFile(sheets as Parameters<typeof writeExcelFile>[0]).toBuffer();
-	return new Response(new Uint8Array(buf), {
-		headers: {
-			'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-			'content-disposition': `attachment; filename="${slug}-results-sheet.xlsx"`,
-			'cache-control': 'no-store'
-		}
-	});
+	if (!used.length) return [['No runners yet']];
+	// a section: its title row, the header, its runners; a blank row between sections
+	return used.flatMap(([d, title], k) => [...(k ? [[]] : []), [title], head, ...groups.get(d)!.map((x) => x.cells)]);
 }
 
 // Under /admin, so the session check in hooks.server.ts already protects it.
@@ -93,8 +78,10 @@ export const GET = async ({ params, url }) => {
 	let rows: (string | number | null)[][];
 	let name: string;
 
-	if (kind === 'sheet') return resultsSheet(params.slug);
-	if (kind === 'reads') {
+	if (kind === 'sheet') {
+		rows = await resultsSheet(params.slug);
+		name = 'results-sheet';
+	} else if (kind === 'reads') {
 		const [ev] = await q<{ id: number }>('select id from events where slug=$1', [params.slug]);
 		if (!ev) error(404, 'Event not found');
 		const reads = await q(
