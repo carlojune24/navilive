@@ -48,6 +48,8 @@
 	const split = (r: ProgressRow, i: number) => {
 		const t = r.at[i];
 		if (t === null) return null;
+		// the start run: from the race start to the start's check out
+		if (isStart(i)) return r.dwell?.[i] != null ? Math.max(0, t + r.dwell[i]! - (r.start ?? t)) : null;
 		for (let j = i - 1; j >= 0; j--) {
 			const from = isStart(j) ? (r.start ?? r.at[j]) : r.at[j];
 			if (from !== null) return Math.max(0, t - from);
@@ -151,6 +153,7 @@
 	<span>{compact ? 'Out' : 'Check out'}</span><span>{r.at[i] !== null && r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</span>
 </span>
 {:else}
+								{#if split(r, i) !== null}<span class="block font-sans text-xs font-normal">Split <b>{fmt(split(r, i)!)}</b></span>{/if}
 								{#if r.at[i] !== null}<span class="block font-sans text-xs font-normal">IN {clock(r.at[i]!)}</span>{/if}
 								{#if r.at[i] !== null && r.dwell?.[i] != null}<span class="block font-sans text-xs font-normal">OUT {clock(r.at[i]! + r.dwell[i]!)}</span>{/if}
 								{#if r.waits?.[i] != null}<span class="block font-sans text-xs font-bold">Wait {fmt(r.waits[i]!)}</span>{/if}
@@ -207,7 +210,7 @@
 		</tbody>
 	</table>
 </div>
-<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Big time = race time from the start. Split = time from the station before (check in to check in). Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : 'Station times are the time spent at each station, from check in to check out.'}</p>
+<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Big time = race time from the start. Split = time from the station before (check in to check in); on the start, race start to the start's check out. Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : 'Station times are the time spent at each station, from check in to check out.'}</p>
 {#if flags}
 	<Dialog.Root open={!!report} onOpenChange={(o) => !o && (report = null)}>
 		<Dialog.Content class="runner-report max-h-[90vh] overflow-y-auto border-2 border-border sm:max-w-4xl">
@@ -236,7 +239,7 @@
 									<td class="py-1 pr-3 font-bold uppercase">{s.name}</td>
 									<td class="pr-3 {srcColor(r.src[i])}">{t !== null ? clock(t) : '—'}</td>
 									<td class="pr-3 font-bold">{isStart(i) ? (r.start !== null ? `Gun ${clock(r.start)}` : '—') : r.at[i] !== null && r.start !== null ? fmt(Math.max(0, r.at[i]! - r.start)) : '—'}</td>
-									<td class="pr-3">{!isStart(i) && split(r, i) !== null ? fmt(split(r, i)!) : '—'}</td>
+									<td class="pr-3">{split(r, i) !== null ? fmt(split(r, i)!) : '—'}</td>
 									<td class="pr-3">{r.at[i] !== null && r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</td>
 									<td class="pr-3">{r.dwell?.[i] != null ? fmt(r.dwell[i]!) : '—'}</td>
 									<td class="pr-3">{r.waits?.[i] != null ? `−${fmt(r.waits[i]!)}` : '—'}</td>
