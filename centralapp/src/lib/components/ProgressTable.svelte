@@ -8,8 +8,10 @@
 	import * as Dialog from '$lib/components/ui/dialog/index.js';
 
 	// Who has reached which station. `flags` (admin) also shows runners who skipped a station, so a missed read can be fixed.
-	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; onRemoveWait?: (r: ProgressRow) => void; still?: boolean };
-	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, onRemoveWait, still = false }: Props = $props();
+	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; onRemoveWait?: (r: ProgressRow) => void; still?: boolean; changes?: (bib: string) => Changes };
+	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, onRemoveWait, still = false, changes }: Props = $props();
+	// admin edits behind the times, for the Runner report: reads an admin voided (removed WAIT, replaced IN/OUT), the finish override, hand-set notes
+	type Changes = { voided: { station_id: number; read_at_ms: number; is_wait: boolean; is_out: boolean }[]; override?: { finish_ms: number; reason: string; by: string; created_ms: number }; penaltyNote?: string | null; waitNote?: string | null };
 	// r.wait also holds the marshal WAITs (removed per station below); the Wait time dialog edits only the minutes set by hand
 	const handWait = (r: ProgressRow) => Math.max(0, Math.round((r.wait ?? 0) - (r.waits ?? []).reduce<number>((a, w) => a + (w ?? 0), 0)));
 	// admin shows the Category column; the live board shows Gun time there instead (pageSize 0 = show every row)
@@ -252,6 +254,22 @@
 					<dt>Penalty (added)</dt><dd class="font-bold {r.penalty ? 'text-destructive' : ''}">{r.penalty ? `+${fmt(r.penalty)}` : '—'}</dd>
 					<dt class="font-display text-xl font-black uppercase">Total time</dt><dd class="font-display text-xl font-black">{r.time !== null ? fmt(r.time) : '—'}</dd>
 				</dl>
+				{@const ch = changes?.(r.bib)}
+				{@const hw = handWait(r)}
+				{#if ch && (ch.voided.length || ch.override || hw || r.penalty)}
+					<div>
+						<p class="text-xs font-bold text-muted-foreground uppercase">Changes</p>
+						<ul class="list-disc pl-5 text-sm">
+							{#if ch.override}<li><b>Finish override</b> {clock(ch.override.finish_ms)} — {ch.override.reason}{ch.override.by ? ` (${ch.override.by})` : ''}, set {new Date(ch.override.created_ms).toLocaleString()}</li>{/if}
+							{#each ch.voided as v (`${v.station_id}-${v.read_at_ms}-${v.is_wait}-${v.is_out}`)}
+								{@const name = course.find((s) => s.id === v.station_id)?.name ?? `Station ${v.station_id}`}
+								<li>{#if v.is_wait}<b>Wait removed</b> at {name} (WAIT tap {clock(v.read_at_ms)}, no longer taken off){:else}<b>{v.is_out ? 'Check out' : 'Check in'} replaced</b> at {name} (was {clock(v.read_at_ms)}){/if}</li>
+							{/each}
+							{#if hw}<li><b>Wait time set by hand</b> −{fmt(hw)}{ch.waitNote ? ` — ${ch.waitNote}` : ''}</li>{/if}
+							{#if r.penalty}<li><b>Penalty</b> +{fmt(r.penalty)}{ch.penaltyNote ? ` — ${ch.penaltyNote}` : ''}</li>{/if}
+						</ul>
+					</div>
+				{/if}
 				<div class="flex justify-end print:hidden">
 					<button type="button" class="border-2 border-border px-4 py-2 font-bold uppercase hover:bg-accent" onclick={printReport}>Print</button>
 				</div>

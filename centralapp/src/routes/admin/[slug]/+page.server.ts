@@ -96,13 +96,19 @@ export const load = async ({ params, url }) => {
 		 from finish_overrides o join participants p on p.id=o.participant_id where p.event_id=$1`,
 		[e.id]
 	);
+	// reads an admin took out (Remove wait, or a time set by hand), for the Runner report's Changes list
+	const adminVoided = await q<{ bib: string; station_id: number; read_at_ms: number; is_wait: boolean; is_out: boolean }>(
+		`select p.bib, r.station_id, r.read_at_ms::float8 as read_at_ms, r.is_wait, r.is_out from reads r join participants p on ${MATCH}
+		 where r.event_id=$1 and r.voided and r.voided_by_admin order by r.read_at_ms`,
+		[e.id]
+	);
 	const stationKeys = await q<{ id: number; label: string; created_ms: number; last_used_ms: number | null; revoked: boolean }>(
 		`select id, label, (extract(epoch from created_at)*1000)::float8 as created_ms, (extract(epoch from last_used_at)*1000)::float8 as last_used_ms, revoked_at is not null as revoked
 		 from station_keys where event_id=$1 order by id`,
 		[e.id]
 	);
 	const [{ require_station_keys: requireKeys }] = await q<{ require_station_keys: boolean }>('select require_station_keys from events where id=$1', [e.id]);
-	return { readGuns, overrides, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, startInOut: e.start_in_out, finishInOut: e.finish_in_out, autoOutGap: e.auto_out_gap_s, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
+	return { readGuns, overrides, adminVoided, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, startInOut: e.start_in_out, finishInOut: e.finish_in_out, autoOutGap: e.auto_out_gap_s, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
 };
 
 // blank -> null, a whole number -> it, anything else -> undefined (refused)
