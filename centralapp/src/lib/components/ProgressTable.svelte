@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { categoryLabel, fmt, type CourseStation, type ProgressRow } from '$lib/results';
 	import { sourceLabel } from '$lib/readtrail';
+	import { waitCredit, type WaitCfg } from '$lib/marshal';
 	import { onMount, type Snippet } from 'svelte';
 	import { flip } from 'svelte/animate';
 	import { DropdownMenu } from 'bits-ui';
@@ -11,7 +12,7 @@
 	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; onRemoveWait?: (r: ProgressRow) => void; still?: boolean; changes?: (bib: string) => Changes };
 	let { course, rows, flags = false, big = false, pageSize = 0, onOverride, overridden, release, batchOf, category = '', onPenalty, onWait, onRemoveWait, still = false, changes }: Props = $props();
 	// admin edits behind the times, for the Runner report: reads an admin voided (removed WAIT, replaced IN/OUT), the finish override, hand-set notes
-	type Changes = { voided: { station_id: number; read_at_ms: number; is_wait: boolean; is_out: boolean }[]; override?: { finish_ms: number; reason: string; by: string; created_ms: number }; penaltyNote?: string | null; waitNote?: string | null };
+	type Changes = { voided: { station_id: number; read_at_ms: number; is_wait: boolean; is_out: boolean; device_id?: string | null; voided_ms?: number | null }[]; override?: { finish_ms: number; reason: string; by: string; created_ms: number }; penaltyNote?: string | null; waitNote?: string | null; waitCfg?: WaitCfg };
 	// r.wait also holds the marshal WAITs (removed per station below); the Wait time dialog edits only the minutes set by hand
 	const handWait = (r: ProgressRow) => Math.max(0, Math.round((r.wait ?? 0) - (r.waits ?? []).reduce<number>((a, w) => a + (w ?? 0), 0)));
 	// admin shows the Category column; the live board shows Gun time there instead (pageSize 0 = show every row)
@@ -257,17 +258,65 @@
 				{@const ch = changes?.(r.bib)}
 				{@const hw = handWait(r)}
 				{#if ch && (ch.voided.length || ch.override || hw || r.penalty)}
+					{@const free = ch.waitCfg ? (ch.waitCfg.lockS + ch.waitCfg.graceS) * 1000 : null}
 					<div>
-						<p class="text-xs font-bold text-muted-foreground uppercase">Changes</p>
-						<ul class="list-disc pl-5 text-sm">
-							{#if ch.override}<li><b>Finish override</b> {clock(ch.override.finish_ms)} — {ch.override.reason}{ch.override.by ? ` (${ch.override.by})` : ''}, set {new Date(ch.override.created_ms).toLocaleString()}</li>{/if}
-							{#each ch.voided as v (`${v.station_id}-${v.read_at_ms}-${v.is_wait}-${v.is_out}`)}
-								{@const name = course.find((s) => s.id === v.station_id)?.name ?? `Station ${v.station_id}`}
-								<li>{#if v.is_wait}<b>Wait removed</b> at {name} (WAIT tap {clock(v.read_at_ms)}, no longer taken off){:else}<b>{v.is_out ? 'Check out' : 'Check in'} replaced</b> at {name} (was {clock(v.read_at_ms)}){/if}</li>
-							{/each}
-							{#if hw}<li><b>Wait time set by hand</b> −{fmt(hw)}{ch.waitNote ? ` — ${ch.waitNote}` : ''}</li>{/if}
-							{#if r.penalty}<li><b>Penalty</b> +{fmt(r.penalty)}{ch.penaltyNote ? ` — ${ch.penaltyNote}` : ''}</li>{/if}
-						</ul>
+						<p class="text-xs font-bold text-muted-foreground uppercase">Changes made by the organizer</p>
+						<p class="mb-1 text-xs text-muted-foreground">Each row is one correction behind the times above. "Effect" is what it did to the total time: + made it longer, − made it shorter.</p>
+						<div class="overflow-x-auto">
+							<table class="w-full border-collapse text-left text-sm">
+								<thead>
+									<tr class="border-b-2 border-border text-xs uppercase">
+										<th class="py-1 pr-3">Change</th><th class="pr-3">Station</th><th class="pr-3">Before</th><th class="pr-3">After</th><th class="pr-3">Wait time added back</th><th class="pr-3">Effect</th><th class="pr-3">Marshal</th><th class="pr-3">Changed at</th><th>Details</th>
+									</tr>
+								</thead>
+								<tbody class="align-top">
+									{#if ch.override}
+										<tr class="border-b border-border/30">
+											<td class="py-1 pr-3 font-bold whitespace-nowrap">Finish time set</td><td class="pr-3">Finish</td><td class="pr-3">—</td><td class="pr-3 whitespace-nowrap">{clock(ch.override.finish_ms)}</td><td class="pr-3">—</td><td class="pr-3">—</td><td class="pr-3">—</td><td class="pr-3 whitespace-nowrap">{new Date(ch.override.created_ms).toLocaleString()}</td>
+											<td>{ch.override.reason}{ch.override.by ? ` · by ${ch.override.by}` : ''}</td>
+										</tr>
+									{/if}
+									{#each ch.voided as v (`${v.station_id}-${v.read_at_ms}-${v.is_wait}-${v.is_out}`)}
+										{@const i = course.findIndex((s) => s.id === v.station_id)}
+										{@const name = course[i]?.name ?? `Station ${v.station_id}`}
+										{@const inAt = i >= 0 ? (r.at[i] ?? null) : null}
+										<tr class="border-b border-border/30">
+											{#if v.is_wait}
+												{@const waited = inAt !== null && inAt >= v.read_at_ms ? inAt - v.read_at_ms : null}
+												{@const back = waited !== null && ch.waitCfg ? waitCredit(v.read_at_ms, inAt!, ch.waitCfg) : null}
+												<td class="py-1 pr-3 font-bold whitespace-nowrap">Wait removed</td><td class="pr-3">{name}</td>
+												<td class="pr-3">{back !== null ? `−${fmt(back)} taken off` : 'Taken off'}</td><td class="pr-3">Not taken off</td>
+												<td class="pr-3 font-bold whitespace-nowrap">{back !== null ? fmt(back) : '—'}</td>
+												<td class="pr-3 font-bold whitespace-nowrap">{back !== null ? `+${fmt(back)}` : '—'}</td>
+												<td class="pr-3">{v.device_id || '—'}</td><td class="pr-3 whitespace-nowrap">{v.voided_ms ? new Date(v.voided_ms).toLocaleString() : 'Not recorded'}</td>
+												<td>Waited {waited !== null ? fmt(waited) : '?'}: WAIT tap {clock(v.read_at_ms)}{inAt !== null ? `, check in ${clock(inAt)}` : ''}.{#if free !== null && waited !== null}{' '}{ch.waitCfg?.count === 'all' ? `A wait over ${fmt(free)} counts in full` : `The first ${fmt(free)} of a wait is not taken off`}.{/if}</td>
+											{:else}
+												{@const now = v.is_out ? (inAt !== null && r.dwell?.[i] != null ? inAt + r.dwell[i]! : null) : inAt}
+												<td class="py-1 pr-3 font-bold whitespace-nowrap">{v.is_out ? 'Check out' : 'Check in'} changed</td><td class="pr-3">{name}</td>
+												<td class="pr-3 whitespace-nowrap">{clock(v.read_at_ms)}</td><td class="pr-3 whitespace-nowrap">{now !== null ? clock(now) : '—'}</td>
+												<td class="pr-3">—</td><td class="pr-3">—</td><td class="pr-3">{v.device_id || '—'}</td><td class="pr-3 whitespace-nowrap">{v.voided_ms ? new Date(v.voided_ms).toLocaleString() : 'Not recorded'}</td><td>The station's time was replaced by an admin.</td>
+											{/if}
+										</tr>
+									{/each}
+									{#if hw}
+										<tr class="border-b border-border/30">
+											<td class="py-1 pr-3 font-bold whitespace-nowrap">Wait time added</td><td class="pr-3">—</td><td class="pr-3">—</td><td class="pr-3">−{fmt(hw)} taken off</td><td class="pr-3">—</td><td class="pr-3 font-bold">−{fmt(hw)}</td><td class="pr-3">—</td><td class="pr-3">—</td><td>{ch.waitNote || 'Set by hand'}</td>
+										</tr>
+									{/if}
+									{#if r.penalty}
+										<tr class="border-b border-border/30">
+											<td class="py-1 pr-3 font-bold whitespace-nowrap">Penalty</td><td class="pr-3">—</td><td class="pr-3">—</td><td class="pr-3">+{fmt(r.penalty)} added</td><td class="pr-3">—</td><td class="pr-3 font-bold text-destructive">+{fmt(r.penalty)}</td><td class="pr-3">—</td><td class="pr-3">—</td><td>{ch.penaltyNote || 'Set by hand'}</td>
+										</tr>
+									{/if}
+								</tbody>
+							</table>
+						</div>
+						{#if r.time !== null}
+							<!-- before = final minus what each change did; only when every change's effect is known (a replaced time or a set finish is not) -->
+							{@const known = !ch.override && ch.voided.every((v) => v.is_wait)}
+							{@const effect = ch.voided.reduce((a, v) => { const i = course.findIndex((s) => s.id === v.station_id); const t = i >= 0 ? r.at[i] : null; return a + (t != null && t >= v.read_at_ms && ch.waitCfg ? waitCredit(v.read_at_ms, t, ch.waitCfg) : 0); }, 0) - hw + (r.penalty ?? 0)}
+							<p class="mt-2 font-display text-xl font-black uppercase">{#if known && ch.waitCfg}Time before changes {fmt(r.time - effect)} → {/if}Final time {fmt(r.time)}</p>
+						{/if}
 					</div>
 				{/if}
 				<div class="flex justify-end print:hidden">
@@ -301,22 +350,30 @@
 	}
 	/* Print from the Runner report: only the report goes on paper */
 	@media print {
-		:global(html.rp body *) {
-			visibility: hidden;
+		/* only the dialog's portal stays on paper, and the report flows as plain page content: a fixed, scrolled dialog printed
+		   only the part in view */
+		:global(html.rp),
+		:global(html.rp body) {
+			height: auto !important;
+			overflow: visible !important;
 		}
-		:global(html.rp .runner-report),
-		:global(html.rp .runner-report *) {
-			visibility: visible;
+		:global(html.rp body > *:not(:has(.runner-report))),
+		:global(html.rp [data-slot='dialog-overlay']) {
+			display: none !important;
 		}
 		:global(html.rp .runner-report) {
-			position: absolute !important;
-			inset: 0 auto auto 0 !important;
+			position: static !important;
 			transform: none !important;
+			width: auto !important;
 			max-width: none !important;
 			max-height: none !important;
 			overflow: visible !important;
 			border: 0 !important;
 			box-shadow: none !important;
+			translate: none !important;
+		}
+		:global(html.rp .runner-report .overflow-x-auto) {
+			overflow: visible !important;
 		}
 		:global(html.rp [data-slot='dialog-close']) {
 			display: none;

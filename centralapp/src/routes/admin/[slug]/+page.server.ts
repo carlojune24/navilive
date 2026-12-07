@@ -17,6 +17,7 @@ import { parseMarshalBackup, parseReadsFile } from '$lib/readfile';
 import { buildTrack, isTrack, type RawPoint, type Track } from '$lib/gpx';
 import { SERVICE_KEYS } from '$lib/services';
 import { defaultCourse } from '$lib/progress';
+import { parseWaitCfg } from '$lib/marshal';
 import { PUBLIC_URL } from '$app/env/private';
 import { clearBatch, deleteWave, importSchedule, newBatch, setWaveRelease, startBatch, startOutBatch } from '$lib/server/batches';
 
@@ -97,18 +98,19 @@ export const load = async ({ params, url }) => {
 		[e.id]
 	);
 	// reads an admin took out (Remove wait, or a time set by hand), for the Runner report's Changes list
-	const adminVoided = await q<{ bib: string; station_id: number; read_at_ms: number; is_wait: boolean; is_out: boolean }>(
-		`select p.bib, r.station_id, r.read_at_ms::float8 as read_at_ms, r.is_wait, r.is_out from reads r join participants p on ${MATCH}
+	const adminVoided = await q<{ bib: string; station_id: number; read_at_ms: number; is_wait: boolean; is_out: boolean; device_id: string | null; voided_ms: number | null }>(
+		`select p.bib, r.station_id, r.read_at_ms::float8 as read_at_ms, r.is_wait, r.is_out, r.device_id, (extract(epoch from r.voided_at)*1000)::float8 as voided_ms from reads r join participants p on ${MATCH}
 		 where r.event_id=$1 and r.voided and r.voided_by_admin order by r.read_at_ms`,
 		[e.id]
 	);
+	const waitCfg = parseWaitCfg((await q<{ value: string }>("select value from app_settings where key='marshal_wait'"))[0]?.value ?? null);
 	const stationKeys = await q<{ id: number; label: string; created_ms: number; last_used_ms: number | null; revoked: boolean }>(
 		`select id, label, (extract(epoch from created_at)*1000)::float8 as created_ms, (extract(epoch from last_used_at)*1000)::float8 as last_used_ms, revoked_at is not null as revoked
 		 from station_keys where event_id=$1 order by id`,
 		[e.id]
 	);
 	const [{ require_station_keys: requireKeys }] = await q<{ require_station_keys: boolean }>('select require_station_keys from events where id=$1', [e.id]);
-	return { readGuns, overrides, adminVoided, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, startInOut: e.start_in_out, finishInOut: e.finish_in_out, autoOutGap: e.auto_out_gap_s, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
+	return { readGuns, overrides, adminVoided, waitCfg, routes, stationKm, event: { id: e.id, name: e.name, slug: e.slug, published: e.published }, liveStart: { on: e.live_start, size: e.roll_size }, startInOut: e.start_in_out, finishInOut: e.finish_in_out, autoOutGap: e.auto_out_gap_s, awards, extraFields, awardPreview, resultsData, progressData, courses, apiKey: e.api_key, stationKeys, requireKeys, port, addresses: lanAddresses(), publicUrl: PUBLIC_URL ?? null, stationData, laptops, categories, archived, batches, participants, stations, reads };
 };
 
 // blank -> null, a whole number -> it, anything else -> undefined (refused)
@@ -776,7 +778,7 @@ export const actions = {
 		// voided_by_admin: the station's own value no longer overwrites this decision when it uploads the read again
 		const id = Number(f.get('id'));
 		const voided = f.get('voided') === 'true';
-		const hit = await q('update reads set voided=$3, voided_by_admin=true where id=$1 and event_id=$2 returning id', [id, e.id, voided]);
+		const hit = await q('update reads set voided=$3, voided_by_admin=true, voided_at=case when $3 then now() end where id=$1 and event_id=$2 returning id', [id, e.id, voided]);
 		if (hit.length) await q('insert into read_audit(event_id, read_id, action, reason) values($1,$2,$3,$4)', [e.id, id, voided ? 'void' : 'restore', String(f.get('reason') ?? '').trim().slice(0, 200)]);
 		if (hit.length) await closeGaps(pool, e.id, (await q<{ bib: string }>(`select p.bib from reads r join participants p on ${MATCH} where r.id=$1 and p.event_id=$2`, [id, e.id])).map((x) => x.bib));
 	},
@@ -881,7 +883,7 @@ export const actions = {
 		const c = await pool.connect();
 		try {
 			await c.query('begin');
-			await c.query(`update reads r set voided=true, voided_by_admin=true from participants p where p.id=$3 and r.event_id=$1 and r.station_id=$2 and r.is_out=$4 and not r.voided and ${MATCH}`, [e.id, station, p.id, out]);
+			await c.query(`update reads r set voided=true, voided_by_admin=true, voided_at=now() from participants p where p.id=$3 and r.event_id=$1 and r.station_id=$2 and r.is_out=$4 and not r.voided and ${MATCH}`, [e.id, station, p.id, out]);
 			// the same time typed again: that manual read already exists, so bring it back
 			await c.query(
 				`insert into reads(event_id, station_id, tag, bib, read_at_ms, device_id, src, source, is_out) values($1,$2,$3,$4,$5,$6,$7,'admin_manual',$8)
@@ -908,7 +910,7 @@ export const actions = {
 		const station = Number(f.get('station'));
 		const [p] = await q<{ id: number }>('select id from participants where event_id=$1 and bib=$2', [e.id, bib]);
 		if (!p) return fail(404, { error: `No participant with bib ${bib}` });
-		const hit = await q(`update reads r set voided=true, voided_by_admin=true from participants p where p.id=$3 and r.event_id=$1 and r.station_id=$2 and r.is_wait and not r.voided and ${MATCH} returning r.id`, [e.id, station, p.id]);
+		const hit = await q(`update reads r set voided=true, voided_by_admin=true, voided_at=now() from participants p where p.id=$3 and r.event_id=$1 and r.station_id=$2 and r.is_wait and not r.voided and ${MATCH} returning r.id`, [e.id, station, p.id]);
 		if (!hit.length) return fail(404, { error: 'No wait at that station.' });
 		await closeGaps(pool, e.id, [bib]);
 		await q("select pg_notify('reads', $1)", [String(e.id)]); // open boards re-rank
