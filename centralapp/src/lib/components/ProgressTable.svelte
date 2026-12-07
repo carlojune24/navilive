@@ -40,6 +40,16 @@
 		if (course[i].kind === 'finish') return clock(t); // the race time is the Total time column, so Finish shows the time of day
 		return r.start === null ? clock(t) : fmt(Math.max(0, t - r.start));
 	};
+	// split: check in here minus check in at the last station before it with a time (the start = r.start, what the race time runs from)
+	const split = (r: ProgressRow, i: number) => {
+		const t = r.at[i];
+		if (t === null) return null;
+		for (let j = i - 1; j >= 0; j--) {
+			const from = isStart(j) ? (r.start ?? r.at[j]) : r.at[j];
+			if (from !== null) return Math.max(0, t - from);
+		}
+		return r.start === null ? null : Math.max(0, t - r.start);
+	};
 	const arrived = (i: number) => rows.filter((r) => (isStart(i) ? r.start !== null : course[i].kind === 'finish' ? r.state === 'finished' : r.at[i] !== null)).length;
 	const status = { 'not-started': 'Not started', 'on-course': 'On course', finished: 'Finished' } as const;
 	const text = $derived(big ? 'text-xl md:text-3xl' : 'text-base');
@@ -124,6 +134,7 @@
 								<!-- admin: checkpoints and the finish always list await (marshal wait), check in (time of day read) and check out (marshal OUT tap); start/finish keep IN/OUT/Wait -->
 {#if !isStart(i)}
 <span class="grid grid-cols-[auto_auto] justify-start gap-x-2 font-sans text-xs font-normal">
+	<span>Split</span><b>{split(r, i) !== null ? fmt(split(r, i)!) : '—'}</b>
 	<span>{compact ? 'Wait' : 'Await'}</span><b>{r.waits?.[i] != null ? fmt(r.waits[i]!) : '—'}</b>
 	<span>{compact ? 'In' : 'Check in'}</span><span>{r.at[i] !== null ? clock(r.at[i]!) : '—'}</span>
 	<span>{compact ? 'Out' : 'Check out'}</span><span>{r.at[i] !== null && r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</span>
@@ -184,7 +195,7 @@
 		</tbody>
 	</table>
 </div>
-<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : 'Station times are the time spent at each station, from check in to check out.'}</p>
+<p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Big time = race time from the start. Split = time from the station before (check in to check in). Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : 'Station times are the time spent at each station, from check in to check out.'}</p>
 {#if pages > 1}
 	<div class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-border/15 px-4 py-2 font-bold uppercase">
 		<span>{at * pageSize + 1}–{Math.min(rows.length, (at + 1) * pageSize)} of {rows.length}</span>
@@ -206,5 +217,30 @@
 	}
 	.bar.scrolling {
 		scrollbar-color: color-mix(in oklab, currentColor 35%, transparent) transparent;
+	}
+	/* paper does not scroll: unpin every column and shrink so all stations and Total time fit the page width */
+	@media print {
+		th,
+		td {
+			position: static !important;
+			min-width: 0 !important;
+			width: auto !important;
+			max-width: none !important;
+			padding: 2px 4px !important;
+			box-shadow: none !important;
+			font-size: 9pt !important;
+			line-height: 1.15 !important;
+		}
+		td :global(span) {
+			max-width: none !important;
+		}
+		th :global(span),
+		td :global(.text-xs) {
+			font-size: 6.5pt !important;
+		}
+		td :global(.text-3xl),
+		td :global(.text-xl) {
+			font-size: 10pt !important;
+		}
 	}
 </style>
