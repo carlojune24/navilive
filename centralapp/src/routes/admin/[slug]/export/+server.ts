@@ -7,13 +7,14 @@ import { parseConfig, resolveOptions } from '$lib/awardcfg';
 import { toCsv } from '$lib/csv';
 import { loadTrails } from '$lib/server/trails';
 import { SOURCE_LABEL } from '$lib/readtrail';
-import { stationSplit } from '$lib/progress';
 import writeExcelFile from 'write-excel-file/node';
 
 const DIVISION: Record<string, string> = { Men: "Men's", M: "Men's", Women: "Women's", F: "Women's", Mix: 'Mixed', X: 'Mixed' };
-const STATUS = { finished: 'Finished', 'on-course': 'On course', 'not-started': 'Not started' } as const;
+const STATUS = { finished: 'finished', 'on-course': 'on course', 'not-started': 'not started' } as const;
+const SECTIONS: [string, string][] = [["Men's", 'All Men'], ["Women's", 'All Women'], ['Mixed', 'All Mixed']];
 
-/** The "Results and Splits" workbook for organizers: one tab per category and division, times shown as 0:20:07. */
+/** The "Results and Splits" workbook for organizers: one sheet with an All Men / All Women / All Mixed section each, then a
+ *  tab per division. CP columns are the time spent at each station (check in to check out); times show as 0:20:07. */
 async function resultsSheet(slug: string) {
 	const res = await loadResults(slug, 'gun', { includeHiddenAwards: true });
 	if (!res) error(404, 'Event not found');
@@ -35,35 +36,45 @@ async function resultsSheet(slug: string) {
 	// a real Excel time (fraction of a day) so it still sorts and adds up, shown as 0:20:07
 	const time = (ms: number | null) => (ms === null ? null : { type: Number, value: Math.floor(ms / 1000) / 86400, format: '[h]:mm:ss' });
 	const bold = (value: string) => ({ value, fontWeight: 'bold' as const });
-	const sheets: { sheet: string; data: unknown[][] }[] = [];
+	// age group: the imported column, else the team's age in the category's own brackets (as in the results CSV)
+	const [ev] = await q<{ award_places: number; age_brackets: string; award_exclusive: boolean; award_config: unknown }>('select award_places, age_brackets, award_exclusive, award_config from events where slug=$1', [slug]);
+	const defaults = { places: ev?.award_places ?? 3, brackets: ev?.age_brackets ?? '', exclusive: ev?.award_exclusive ?? false };
+	const { cfg } = parseConfig(ev?.award_config);
+	// CP columns: every category's stations, in course order, one column per station name
+	const cps: string[] = [];
+	for (const c of res.categories) for (const s of c.course) if (!cps.includes(s.name)) cps.push(s.name);
+	const head = ['Race Name', 'Bib Number', 'Team Name', 'Team', 'Category', 'Nationality', 'Gender', 'Age Group', 'Team Division', "Men's Category", "Women's Category", 'Mixed Category', 'Result Status', 'Finish Time', 'Loops Completed', ...cps.map((s) => `CP ${s}`)].map(bold);
+	const groups = new Map<string, { time: number | null; cells: unknown[] }[]>();
 	for (const c of res.categories) {
-		const groups = new Map<string, typeof c.progress>();
+		const brackets = resolveOptions(defaults, cfg, c.id).groups;
 		for (const r of c.progress) {
 			const g = info.get(r.bib)?.gender ?? '';
 			const d = DIVISION[r.division ?? g] ?? '';
-			(groups.get(d) ?? groups.set(d, []).get(d)!).push(r);
-		}
-		for (const [d, rows] of groups) {
-			const head = ['Race Name', 'Bib Number', 'Team Name', 'Team', 'Category', 'Nationality', 'Gender', 'Age Group', 'Team Division', "Men's Category", "Women's Category", 'Mixed Category', 'Result Status', 'Finish Time', 'Loops Completed', ...c.course.map((s) => `CP ${s.name}`)];
-			const data: unknown[][] = [head.map(bold)];
-			for (const r of rows) {
-				const g = info.get(r.bib)?.gender ?? '';
-				data.push([
+			const age = c.rows.find((x) => x.bib === r.bib)?.age ?? null;
+			const ageGroup = pick(r.bib, 'age group') || (age === null ? '' : (brackets.find((b) => age >= b.min && age <= b.max)?.label ?? ''));
+			const t = r.state === 'finished' ? r.time : null;
+			(groups.get(d) ?? groups.set(d, []).get(d)!).push({
+				time: t,
+				cells: [
 					res.event, r.bib, r.name, pick(r.bib, 'team', 'club', 'team name'), c.name, pick(r.bib, 'nationality', 'country'),
-					g === 'M' ? 'male' : g === 'F' ? 'female' : '', pick(r.bib, 'age group'), d,
+					g === 'M' ? 'male' : g === 'F' ? 'female' : '', ageGroup, d,
 					d === "Men's" ? d : null, d === "Women's" ? d : null, d === 'Mixed' ? d : null,
-					STATUS[r.state], time(r.state === 'finished' ? r.time : null), null,
-					...c.course.map((_, i) => time(stationSplit(c.course, r, i)))
-				]);
-			}
-			// Excel tab names: at most 31 characters, none of []:*?/\, and no two the same
-			const base = `${c.name} ${d}`.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) || 'Results';
-			let name = base;
-			for (let n = 2; sheets.some((s) => s.sheet.toLowerCase() === name.toLowerCase()); n++) name = `${base.slice(0, 26)} (${n})`;
-			sheets.push({ sheet: name, data });
+					STATUS[r.state], time(t), null,
+					...cps.map((name) => { const i = c.course.findIndex((s) => s.name === name); return i >= 0 ? time(r.dwell?.[i] ?? null) : null; })
+				]
+			});
 		}
 	}
-	if (!sheets.length) sheets.push({ sheet: 'Results', data: [[bold('No runners yet')]] });
+	// fastest first; not finished after them, in their category order (sort is stable)
+	for (const rows of groups.values()) rows.sort((a, b) => (a.time ?? Infinity) - (b.time ?? Infinity));
+	const order: [string, string][] = [...SECTIONS, ...[...groups.keys()].filter((d) => !SECTIONS.some(([k]) => k === d)).map((d): [string, string] => [d, d ? `All ${d}` : 'Others'])];
+	const section = (d: string, title: string) => [[bold(title)], head, ...groups.get(d)!.map((x) => x.cells)];
+	const used = order.filter(([d]) => groups.get(d)?.length);
+	const sheets: { sheet: string; data: unknown[][] }[] = [
+		{ sheet: 'Results and Splits', data: used.length ? used.flatMap(([d, title], k) => [...(k ? [[null]] : []), ...section(d, title)]) : [[bold('No runners yet')]] },
+		// Excel tab names: at most 31 characters, none of []:*?/\
+		...used.map(([d, title]) => ({ sheet: (d || 'Others').replace(/[[\]:*?/\\]/g, ' ').slice(0, 31), data: section(d, title) }))
+	];
 	// shortcut: cell objects are typed loosely here; the library checks them when it writes
 	const buf = await writeExcelFile(sheets as Parameters<typeof writeExcelFile>[0]).toBuffer();
 	return new Response(new Uint8Array(buf), {

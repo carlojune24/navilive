@@ -1589,7 +1589,7 @@
 		<div class="space-y-5">
 			<div class="flex flex-wrap items-center gap-2 print:hidden">
 				<a class="inline-flex h-11 items-center border-2 border-border bg-card px-5 font-bold uppercase hover:bg-accent" href="/admin/{data.event.slug}/export?kind={isRes ? 'results' : 'winners'}&mode=gun" download>Download CSV</a>
-				{#if isRes}<a class="inline-flex h-11 items-center border-2 border-border bg-card px-5 font-bold uppercase hover:bg-accent" href="/admin/{data.event.slug}/export?kind=sheet" download title="One tab per category and division, with every station's split. Times read like 0:20:07.">Download results sheet (Excel)</a>{/if}
+				{#if isRes}<a class="inline-flex h-11 items-center border-2 border-border bg-card px-5 font-bold uppercase hover:bg-accent" href="/admin/{data.event.slug}/export?kind=sheet" download title="All Men, All Women and All Mixed on one sheet, plus a tab for each, fastest first, with the time spent at every station. Times read like 0:20:07.">Download results sheet (Excel)</a>{/if}
 				{#if resSel === 'all'}<Button class="h-11 font-bold uppercase" onclick={() => window.print()}>Print all</Button>{/if}
 				<p class="text-muted-foreground">{isRes ? 'Ranked as set under Categories.' : 'The podium for every award.'}</p>
 			</div>
