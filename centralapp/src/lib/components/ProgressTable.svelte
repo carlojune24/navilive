@@ -46,17 +46,22 @@
 	};
 	// split: check in here minus check in at the last station before it with a time (the start = r.start, what the race time runs from)
 	const split = (r: ProgressRow, i: number) => {
+		// the start run: race start to the start's check out (the start's dwell already runs from r.start)
+		if (isStart(i)) return r.dwell?.[i] ?? null;
 		const t = r.at[i];
 		if (t === null) return null;
-		// the start run: from the race start to the start's check out
-		if (isStart(i)) return r.dwell?.[i] != null ? Math.max(0, t + r.dwell[i]! - (r.start ?? t)) : null;
 		for (let j = i - 1; j >= 0; j--) {
 			const from = isStart(j) ? (r.start ?? r.at[j]) : r.at[j];
 			if (from !== null) return Math.max(0, t - from);
 		}
 		return r.start === null ? null : Math.max(0, t - r.start);
 	};
-	const arrived = (i: number) => rows.filter((r) => (isStart(i) ? r.start !== null : course[i].kind === 'finish' ? r.state === 'finished' : r.at[i] !== null)).length;
+	// check out = check in + time there; the start's time there runs from r.start (a gun start has no start read)
+	const outAt = (r: ProgressRow, i: number) => {
+		const from = isStart(i) ? (r.start ?? r.at[i]) : r.at[i];
+		return from !== null && r.dwell?.[i] != null ? from + r.dwell[i]! : null;
+	};
+	const arrived =(i: number) => rows.filter((r) => (isStart(i) ? r.start !== null : course[i].kind === 'finish' ? r.state === 'finished' : r.at[i] !== null)).length;
 	const status = { 'not-started': 'Not started', 'on-course': 'On course', finished: 'Finished' } as const;
 	const text = $derived(big ? 'text-xl md:text-3xl' : 'text-base');
 	const head = $derived(big ? 'text-base md:text-xl' : 'text-sm');
@@ -155,7 +160,7 @@
 {:else}
 								{#if split(r, i) !== null}<span class="block font-sans text-xs font-normal">Split <b>{fmt(split(r, i)!)}</b></span>{/if}
 								{#if r.at[i] !== null}<span class="block font-sans text-xs font-normal">IN {clock(r.at[i]!)}</span>{/if}
-								{#if r.at[i] !== null && r.dwell?.[i] != null}<span class="block font-sans text-xs font-normal">OUT {clock(r.at[i]! + r.dwell[i]!)}</span>{/if}
+								{#if outAt(r, i) !== null}<span class="block font-sans text-xs font-normal">OUT {clock(outAt(r, i)!)}</span>{/if}
 								{#if r.waits?.[i] != null}<span class="block font-sans text-xs font-bold">Wait {fmt(r.waits[i]!)}</span>{/if}
 {/if}
 								{:else}
@@ -240,7 +245,7 @@
 									<td class="pr-3 {srcColor(r.src[i])}">{t !== null ? clock(t) : '—'}</td>
 									<td class="pr-3 font-bold">{isStart(i) ? (r.start !== null ? `Gun ${clock(r.start)}` : '—') : r.at[i] !== null && r.start !== null ? fmt(Math.max(0, r.at[i]! - r.start)) : '—'}</td>
 									<td class="pr-3">{split(r, i) !== null ? fmt(split(r, i)!) : '—'}</td>
-									<td class="pr-3">{r.at[i] !== null && r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</td>
+									<td class="pr-3">{outAt(r, i) !== null ? clock(outAt(r, i)!) : '—'}</td>
 									<td class="pr-3">{r.dwell?.[i] != null ? fmt(r.dwell[i]!) : '—'}</td>
 									<td class="pr-3">{r.waits?.[i] != null ? `−${fmt(r.waits[i]!)}` : '—'}</td>
 									<td class="text-xs">{r.src[i] ? sourceLabel(r.src[i]) : '—'}{#if r.by[i] && !['MANUAL', 'MANUAL-CENTRAL', 'Override'].includes(r.by[i]!)}<span class="text-muted-foreground"> · {r.by[i]}</span>{/if}</td>
