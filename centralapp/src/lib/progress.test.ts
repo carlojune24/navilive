@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { buildProgress, defaultCourse, resolveCourse, stillOut, type CourseStation, type Person, type ProgressRow } from './progress';
+import { buildProgress, defaultCourse, resolveCourse, stationSplit, stillOut, type CourseStation, type Person, type ProgressRow } from './progress';
 
 const S = (id: number, name: string, kind: string, ord = id) => ({ id, name, kind, ord });
 // stations as they were added: Start, Finish, then a checkpoint added later (so it has the highest ord)
@@ -98,5 +98,17 @@ describe('stillOut', () => {
 		expect(idle.noRead).toEqual([]);
 		const going = stillOut([{ name: '10K', course, progress: [row('6', 'not-started', [null, null, null], null), row('7', 'on-course', [0, 100, null])] }]);
 		expect(going.noRead.map((x) => x.bib)).toEqual(['6']);
+	});
+});
+
+describe('stationSplit', () => {
+	const c = [S(1, 'Start', 'start'), S(3, 'CP1', 'checkpoint'), S(4, 'CP2', 'checkpoint'), S(2, 'Finish', 'finish')];
+	it('gun start with no start read: start = start run (to its OUT), then check in to check in', () => {
+		const r = { start: 1000, at: [null, 4000, 9000, null], dwell: [2500, null, null, null] };
+		expect([0, 1, 2, 3].map((i) => stationSplit(c, r, i))).toEqual([2500, 3000, 5000, null]);
+	});
+	it('skips a station with no read and has no start split without an OUT', () => {
+		const r = { start: 1000, at: [1000, null, 9000, 12000] };
+		expect([0, 2, 3].map((i) => stationSplit(c, r, i))).toEqual([null, 8000, 3000]);
 	});
 });

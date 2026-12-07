@@ -7,6 +7,73 @@ import { parseConfig, resolveOptions } from '$lib/awardcfg';
 import { toCsv } from '$lib/csv';
 import { loadTrails } from '$lib/server/trails';
 import { SOURCE_LABEL } from '$lib/readtrail';
+import { stationSplit } from '$lib/progress';
+import writeExcelFile from 'write-excel-file/node';
+
+const DIVISION: Record<string, string> = { Men: "Men's", M: "Men's", Women: "Women's", F: "Women's", Mix: 'Mixed', X: 'Mixed' };
+const STATUS = { finished: 'Finished', 'on-course': 'On course', 'not-started': 'Not started' } as const;
+
+/** The "Results and Splits" workbook for organizers: one tab per category and division, times shown as 0:20:07. */
+async function resultsSheet(slug: string) {
+	const res = await loadResults(slug, 'gun', { includeHiddenAwards: true });
+	if (!res) error(404, 'Event not found');
+	// team, nationality and age group are imported columns (participants.extra); a team without them uses its first member's
+	const ps = await q<{ bib: string; gender: string; extra: Record<string, string> | null; mx: Record<string, string> | null }>(
+		`select p.bib, p.gender, p.extra, (select tm.extra from team_members tm where tm.participant_id=p.id order by tm.leg, tm.id limit 1) as mx
+		 from participants p join events e on e.id=p.event_id where e.slug=$1`,
+		[slug]
+	);
+	const info = new Map(ps.map((p) => [p.bib, p]));
+	const pick = (bib: string, ...keys: string[]) => {
+		const p = info.get(bib);
+		for (const k of keys) {
+			const v = p?.extra?.[k] || p?.mx?.[k];
+			if (v) return v;
+		}
+		return '';
+	};
+	// a real Excel time (fraction of a day) so it still sorts and adds up, shown as 0:20:07
+	const time = (ms: number | null) => (ms === null ? null : { type: Number, value: Math.floor(ms / 1000) / 86400, format: '[h]:mm:ss' });
+	const bold = (value: string) => ({ value, fontWeight: 'bold' as const });
+	const sheets: { sheet: string; data: unknown[][] }[] = [];
+	for (const c of res.categories) {
+		const groups = new Map<string, typeof c.progress>();
+		for (const r of c.progress) {
+			const g = info.get(r.bib)?.gender ?? '';
+			const d = DIVISION[r.division ?? g] ?? '';
+			(groups.get(d) ?? groups.set(d, []).get(d)!).push(r);
+		}
+		for (const [d, rows] of groups) {
+			const head = ['Race Name', 'Bib Number', 'Team Name', 'Team', 'Category', 'Nationality', 'Gender', 'Age Group', 'Team Division', "Men's Category", "Women's Category", 'Mixed Category', 'Result Status', 'Finish Time', 'Loops Completed', ...c.course.map((s) => `CP ${s.name}`)];
+			const data: unknown[][] = [head.map(bold)];
+			for (const r of rows) {
+				const g = info.get(r.bib)?.gender ?? '';
+				data.push([
+					res.event, r.bib, r.name, pick(r.bib, 'team', 'club', 'team name'), c.name, pick(r.bib, 'nationality', 'country'),
+					g === 'M' ? 'male' : g === 'F' ? 'female' : '', pick(r.bib, 'age group'), d,
+					d === "Men's" ? d : null, d === "Women's" ? d : null, d === 'Mixed' ? d : null,
+					STATUS[r.state], time(r.state === 'finished' ? r.time : null), null,
+					...c.course.map((_, i) => time(stationSplit(c.course, r, i)))
+				]);
+			}
+			// Excel tab names: at most 31 characters, none of []:*?/\, and no two the same
+			const base = `${c.name} ${d}`.replace(/[[\]:*?/\\]/g, ' ').trim().slice(0, 31) || 'Results';
+			let name = base;
+			for (let n = 2; sheets.some((s) => s.sheet.toLowerCase() === name.toLowerCase()); n++) name = `${base.slice(0, 26)} (${n})`;
+			sheets.push({ sheet: name, data });
+		}
+	}
+	if (!sheets.length) sheets.push({ sheet: 'Results', data: [[bold('No runners yet')]] });
+	// shortcut: cell objects are typed loosely here; the library checks them when it writes
+	const buf = await writeExcelFile(sheets as Parameters<typeof writeExcelFile>[0]).toBuffer();
+	return new Response(new Uint8Array(buf), {
+		headers: {
+			'content-type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+			'content-disposition': `attachment; filename="${slug}-results-sheet.xlsx"`,
+			'cache-control': 'no-store'
+		}
+	});
+}
 
 // Under /admin, so the session check in hooks.server.ts already protects it.
 export const GET = async ({ params, url }) => {
@@ -15,6 +82,7 @@ export const GET = async ({ params, url }) => {
 	let rows: (string | number | null)[][];
 	let name: string;
 
+	if (kind === 'sheet') return resultsSheet(params.slug);
 	if (kind === 'reads') {
 		const [ev] = await q<{ id: number }>('select id from events where slug=$1', [params.slug]);
 		if (!ev) error(404, 'Event not found');

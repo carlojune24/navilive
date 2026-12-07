@@ -76,7 +76,21 @@ export function buildProgress(course: CourseStation[], people: Person[]): Progre
 	});
 }
 
-export type OutRow = { bib: string; name: string; category: string; last: string; lastAt: number; raceMs: number | null };
+/** A station's split (ms). The start: the start run, race start to the start's check out (its dwell already runs from r.start).
+ *  Any other station: its check in minus the last earlier check in (the start counts as r.start, what the race time runs from). */
+export function stationSplit(course: CourseStation[], r: Pick<ProgressRow, 'at' | 'start' | 'dwell'>, i: number): number | null {
+	const isStart = (j: number) => course[j].kind === 'start';
+	if (isStart(i)) return r.dwell?.[i] ?? null;
+	const t = r.at[i];
+	if (t === null) return null;
+	for (let j = i - 1; j >= 0; j--) {
+		const from = isStart(j) ? (r.start ?? r.at[j]) : r.at[j];
+		if (from !== null) return Math.max(0, t - from);
+	}
+	return r.start === null ? null : Math.max(0, t - r.start);
+}
+
+export type OutRow ={ bib: string; name: string; category: string; last: string; lastAt: number; raceMs: number | null };
 
 /**
  * For the sweeper: who is still out there. `out` = seen on course but not finished, longest silent first.

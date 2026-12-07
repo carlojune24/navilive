@@ -1,5 +1,6 @@
 <script lang="ts">
 	import { categoryLabel, fmt, type CourseStation, type ProgressRow } from '$lib/results';
+	import { stationSplit } from '$lib/progress';
 	import { sourceLabel } from '$lib/readtrail';
 	import { waitCredit, type WaitCfg } from '$lib/marshal';
 	import { onMount, type Snippet } from 'svelte';
@@ -44,18 +45,7 @@
 		if (course[i].kind === 'finish') return clock(t); // the race time is the Total time column, so Finish shows the time of day
 		return r.start === null ? clock(t) : fmt(Math.max(0, t - r.start));
 	};
-	// split: check in here minus check in at the last station before it with a time (the start = r.start, what the race time runs from)
-	const split = (r: ProgressRow, i: number) => {
-		// the start run: race start to the start's check out (the start's dwell already runs from r.start)
-		if (isStart(i)) return r.dwell?.[i] ?? null;
-		const t = r.at[i];
-		if (t === null) return null;
-		for (let j = i - 1; j >= 0; j--) {
-			const from = isStart(j) ? (r.start ?? r.at[j]) : r.at[j];
-			if (from !== null) return Math.max(0, t - from);
-		}
-		return r.start === null ? null : Math.max(0, t - r.start);
-	};
+	const split = (r: ProgressRow, i: number) => stationSplit(course, r, i);
 	// check out = check in + time there; the start's time there runs from r.start (a gun start has no start read)
 	const outAt = (r: ProgressRow, i: number) => {
 		const from = isStart(i) ? (r.start ?? r.at[i]) : r.at[i];
