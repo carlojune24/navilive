@@ -5,6 +5,7 @@
 	import { flip } from 'svelte/animate';
 	import { DropdownMenu } from 'bits-ui';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
+	import * as Dialog from '$lib/components/ui/dialog/index.js';
 
 	// Who has reached which station. `flags` (admin) also shows runners who skipped a station, so a missed read can be fixed.
 	type Props = { course: CourseStation[]; rows: ProgressRow[]; flags?: boolean; big?: boolean; pageSize?: number; onOverride?: (r: ProgressRow) => void; overridden?: (bib: string) => boolean; release?: Snippet<[ProgressRow]>; batchOf?: (bib: string) => string | null; category?: string; onPenalty?: (r: ProgressRow) => void; onWait?: (r: ProgressRow) => void; onRemoveWait?: (r: ProgressRow) => void; still?: boolean };
@@ -84,6 +85,13 @@
 	// the sideways scrollbar is hidden while still and shows thin only while scrolling
 	let scrolling = $state(false);
 	let quiet: ReturnType<typeof setTimeout>;
+	// admin: the per-runner report (every station's times, then how the total adds up); `rp` on <html> limits printing to it
+	let report = $state<ProgressRow | null>(null);
+	const printReport = () => {
+		document.documentElement.classList.add('rp');
+		addEventListener('afterprint', () => document.documentElement.classList.remove('rp'), { once: true });
+		print();
+	};
 	const onScroll = () => {
 		scrolling = true;
 		clearTimeout(quiet);
@@ -179,7 +187,8 @@
 								<DropdownMenu.Trigger class="grid size-10 place-items-center border-2 border-transparent hover:border-border" aria-label="Actions for {r.bib} {r.name}"><Ellipsis class="size-5" /></DropdownMenu.Trigger>
 								<DropdownMenu.Portal>
 									<DropdownMenu.Content align="end" sideOffset={4} class="z-50 min-w-52 border-2 border-border bg-popover p-1 text-popover-foreground shadow-lg">
-										{#if onPenalty}<DropdownMenu.Item onSelect={() => onPenalty(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{r.penalty ? `Penalty (+${fmt(r.penalty)})` : 'Add penalty'}</DropdownMenu.Item>{/if}
+										<DropdownMenu.Item onSelect={() => (report = r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">Runner report</DropdownMenu.Item>
+											{#if onPenalty}<DropdownMenu.Item onSelect={() => onPenalty(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{r.penalty ? `Penalty (+${fmt(r.penalty)})` : 'Add penalty'}</DropdownMenu.Item>{/if}
 										{#if onWait}<DropdownMenu.Item onSelect={() => onWait(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{handWait(r) ? `Wait time (−${fmt(handWait(r))})` : 'Add wait time'}</DropdownMenu.Item>{/if}
 										{#if onRemoveWait && r.waits?.some((w) => w != null)}<DropdownMenu.Item onSelect={() => onRemoveWait(r)} class="cursor-pointer px-3 py-2 font-bold text-destructive uppercase data-highlighted:bg-accent">Remove wait…</DropdownMenu.Item>{/if}
 										{#if onOverride}<DropdownMenu.Item onSelect={() => onOverride(r)} class="cursor-pointer px-3 py-2 font-bold uppercase data-highlighted:bg-accent">{overridden?.(r.bib) ? 'Override ✓' : 'Override time'}</DropdownMenu.Item>{/if}
@@ -196,6 +205,60 @@
 	</table>
 </div>
 <p class="px-3 py-1 {big ? 'text-base' : 'text-xs'} text-muted-foreground">{flags ? "Big time = race time from the start. Split = time from the station before (check in to check in). Await = marshal wait taken off the total, Check in = time of day the station read the tag (the station's own clock), Check out = the marshal's OUT tap. Point at a time for how it got in and who tagged it." : 'Station times are the time spent at each station, from check in to check out.'}</p>
+{#if flags}
+	<Dialog.Root open={!!report} onOpenChange={(o) => !o && (report = null)}>
+		<Dialog.Content class="runner-report max-h-[90vh] overflow-y-auto border-2 border-border sm:max-w-4xl">
+			{#if report}
+				{@const r = rows.find((x) => x.bib === report!.bib) ?? report}
+				{@const fi = course.findIndex((s) => s.kind === 'finish')}
+				<div>
+					<p class="text-xs font-bold text-muted-foreground uppercase">Runner report{category ? ` · ${category}` : ''}</p>
+					<Dialog.Title class="font-display text-3xl font-black">{r.bib}{#if batchOf?.(r.bib)}<span class="text-muted-foreground">-{batchOf(r.bib)}</span>{/if} · {r.name || '—'}</Dialog.Title>
+					<p class="text-sm font-bold uppercase">
+						{r.division ? `${categoryLabel(category, r.division)} · ` : ''}{held(r) ? 'Verifying' : r.state === 'on-course' && r.last ? `At ${r.last}` : status[r.state]}{r.state === 'finished' && r.rank ? ` · Rank ${r.rank}` : ''}
+					</p>
+					{#if r.missed.length}<p class="mt-1 w-fit border-2 border-destructive px-1 text-xs font-bold text-destructive uppercase">Missed {r.missed.length}: {r.missed.join(', ')}</p>{/if}
+				</div>
+				<div class="overflow-x-auto">
+					<table class="w-full border-collapse text-left text-sm">
+						<thead>
+							<tr class="border-b-2 border-border text-xs uppercase">
+								<th class="py-1 pr-3">Station</th><th class="pr-3">Check in</th><th class="pr-3">Race time</th><th class="pr-3">Split</th><th class="pr-3">Check out</th><th class="pr-3">Time there</th><th class="pr-3">Await</th><th>Source</th>
+							</tr>
+						</thead>
+						<tbody>
+							{#each course as s, i (s.id)}
+								{@const t = isStart(i) ? (r.at[i] ?? r.start) : r.at[i]}
+								<tr class="border-b border-border/30 whitespace-nowrap">
+									<td class="py-1 pr-3 font-bold uppercase">{s.name}</td>
+									<td class="pr-3 {srcColor(r.src[i])}">{t !== null ? clock(t) : '—'}</td>
+									<td class="pr-3 font-bold">{isStart(i) ? (r.start !== null ? `Gun ${clock(r.start)}` : '—') : r.at[i] !== null && r.start !== null ? fmt(Math.max(0, r.at[i]! - r.start)) : '—'}</td>
+									<td class="pr-3">{!isStart(i) && split(r, i) !== null ? fmt(split(r, i)!) : '—'}</td>
+									<td class="pr-3">{r.at[i] !== null && r.dwell?.[i] != null ? clock(r.at[i]! + r.dwell[i]!) : '—'}</td>
+									<td class="pr-3">{r.dwell?.[i] != null ? fmt(r.dwell[i]!) : '—'}</td>
+									<td class="pr-3">{r.waits?.[i] != null ? `−${fmt(r.waits[i]!)}` : '—'}</td>
+									<td class="text-xs">{r.src[i] ? sourceLabel(r.src[i]) : '—'}{#if r.by[i] && !['MANUAL', 'MANUAL-CENTRAL', 'Override'].includes(r.by[i]!)}<span class="text-muted-foreground"> · {r.by[i]}</span>{/if}</td>
+								</tr>
+							{/each}
+						</tbody>
+					</table>
+				</div>
+				<!-- total = elapse − await + penalty, same as the Total time column -->
+				<dl class="grid w-fit grid-cols-[auto_auto] gap-x-6 gap-y-1 border-2 border-border p-3">
+					<dt>Start (race time from)</dt><dd class="font-bold">{r.start !== null ? clock(r.start) : '—'}</dd>
+					<dt>Finish</dt><dd class="font-bold">{fi >= 0 && r.at[fi] !== null ? clock(r.at[fi]!) : r.state === 'finished' ? 'Finished (held)' : '—'}</dd>
+					<dt>Elapse time</dt><dd class="font-bold">{r.time !== null ? fmt(r.time - (r.penalty ?? 0) + (r.wait ?? 0)) : '—'}</dd>
+					<dt>Await (taken off)</dt><dd class="font-bold">{r.wait ? `−${fmt(r.wait)}` : '—'}</dd>
+					<dt>Penalty (added)</dt><dd class="font-bold {r.penalty ? 'text-destructive' : ''}">{r.penalty ? `+${fmt(r.penalty)}` : '—'}</dd>
+					<dt class="font-display text-xl font-black uppercase">Total time</dt><dd class="font-display text-xl font-black">{r.time !== null ? fmt(r.time) : '—'}</dd>
+				</dl>
+				<div class="flex justify-end print:hidden">
+					<button type="button" class="border-2 border-border px-4 py-2 font-bold uppercase hover:bg-accent" onclick={printReport}>Print</button>
+				</div>
+			{/if}
+		</Dialog.Content>
+	</Dialog.Root>
+{/if}
 {#if pages > 1}
 	<div class="flex flex-wrap items-center justify-between gap-2 border-t-2 border-border/15 px-4 py-2 font-bold uppercase">
 		<span>{at * pageSize + 1}–{Math.min(rows.length, (at + 1) * pageSize)} of {rows.length}</span>
@@ -217,6 +280,29 @@
 	}
 	.bar.scrolling {
 		scrollbar-color: color-mix(in oklab, currentColor 35%, transparent) transparent;
+	}
+	/* Print from the Runner report: only the report goes on paper */
+	@media print {
+		:global(html.rp body *) {
+			visibility: hidden;
+		}
+		:global(html.rp .runner-report),
+		:global(html.rp .runner-report *) {
+			visibility: visible;
+		}
+		:global(html.rp .runner-report) {
+			position: absolute !important;
+			inset: 0 auto auto 0 !important;
+			transform: none !important;
+			max-width: none !important;
+			max-height: none !important;
+			overflow: visible !important;
+			border: 0 !important;
+			box-shadow: none !important;
+		}
+		:global(html.rp [data-slot='dialog-close']) {
+			display: none;
+		}
 	}
 	/* paper does not scroll: unpin every column and shrink so all stations and Total time fit the page width */
 	@media print {
